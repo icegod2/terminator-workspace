@@ -241,6 +241,33 @@ def carry_over(old, new):
     return remarks
 
 
+# --- Changing splits ------------------------------------------------------
+
+def split(term, kind):
+    """Turn a terminal, in place, into a split of itself and a new shell."""
+    new = {"type": "Terminal", "cwd": term["cwd"], "programs": {}}
+    if term.get("profile"):
+        new["profile"] = term["profile"]
+    old = dict(term)
+    term.clear()
+    term.update(type=kind, ratio=0.5, children=[old, new])
+    return new
+
+
+def remove(node, term):
+    """Take a terminal out of a layout, in place; its neighbour gets the room.
+    Returns whether it was found below a split."""
+    for i, child in enumerate(node.get("children", ())):
+        if child is term:
+            other = node["children"][1 - i]
+            node.clear()
+            node.update(other)
+            return True
+        if remove(child, term):
+            return True
+    return False
+
+
 # --- Comparing ------------------------------------------------------------
 
 def outline(state):

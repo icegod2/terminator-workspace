@@ -23,7 +23,8 @@ def setUpModule():
     global screen, loop, ui, Gtk, app
     screen = Screen.open()
     if not screen:
-        raise unittest.SkipTest("介面測試需要 Xvfb 或 Xephyr，以及 libxtst6")
+        raise unittest.SkipTest("介面測試需要 xvfb 與 libxtst6（sudo apt install xvfb），"
+                                "或設定 WSDASH_TEST_VISIBLE=1 以 Xephyr 顯示在畫面上")
     unittest.addModuleCleanup(screen.close)
     env = mock.patch.dict(os.environ, DISPLAY=screen.name, GDK_BACKEND="x11", GTK_IM_MODULE="gtk-im-context-simple",
                           NO_AT_BRIDGE="1")
@@ -81,6 +82,7 @@ class Dashboard(unittest.TestCase):
         self.addCleanup(self.until, lambda: not self.window.busy, "work in the background ends")
         self.left, self.right = self.window.saved_view, self.window.live_view
         self.until(lambda: len(self.right.cards) == len(self.live), "running windows are shown")
+        self.drawn(self.window)
 
     def start(self):
         app.activate()
@@ -127,7 +129,20 @@ class Dashboard(unittest.TestCase):
             return next((w for w in Gtk.Window.list_toplevels()
                          if isinstance(w, kind) and w.get_mapped()), None)
         self.until(find, what)
-        return loop.call(find)
+        found = loop.call(find)
+        self.drawn(found)
+        return found
+
+    def drawn(self, window):
+        """Wait until a window really is on the screen and not only asked for,
+        or a click may still go to what was there before."""
+        done = []
+
+        def ask():
+            window.connect("draw", lambda *_: done.append(1) and False)
+            window.queue_draw()
+        loop.call(ask)
+        self.until(lambda: done, "the window is drawn")
 
     def closed(self, dialog):
         self.until(lambda: dialog not in Gtk.Window.list_toplevels() or not dialog.get_mapped(),
@@ -161,7 +176,7 @@ class Dashboard(unittest.TestCase):
             _, ox, oy = top.get_window().get_origin()
             return (ox + x + (widget.get_allocated_width() / 2 if dx is None else dx),
                     oy + y + (widget.get_allocated_height() / 2 if dy is None else dy))
-        self.until(widget.get_mapped, "the widget is on the screen")
+        self.until(lambda: widget.get_mapped() and widget.is_sensitive(), "the widget can be used")
         # Changes of the layout are carried out a little later
         last = None
         while (now := loop.call(find)) != last:
@@ -188,8 +203,15 @@ class Dashboard(unittest.TestCase):
         return loop.call(find)
 
     def drag(self, widget, end, **at):
-        screen.carry(self.place(widget, **at), end)
-        time.sleep(0.1)
+        start = self.place(widget, **at)
+        column = loop.call(lambda: self.left.get_ancestor(Gtk.ScrolledWindow).get_parent())
+        x, y = self.place(column, 0, 0)
+        screen.carry(start, end)
+        if end[0] < x + loop.call(column.get_allocated_width):
+            # GTK gives up if the button is released before it has caught up
+            self.until(lambda: self.window.drag_place and abs(x + self.window.drag_place[1] - end[0]) < 2
+                       and abs(y + self.window.drag_place[2] - end[1]) < 2, "the drag arrives")
+        time.sleep(0.15)
         screen.button(False)
 
     def empty_place(self):
@@ -350,6 +372,49 @@ class Windows(Dashboard):
         self.press("用我的編輯覆蓋", self.dialog(Gtk.MessageDialog))
         self.until(lambda: self.outline(self.disk())[0][0] == "outside", "mine is written")
         self.assertEqual(len(self.disk()), 2)
+
+
+class Splitting(Dashboard):
+    def choose(self, pane, text):
+        screen.click(self.place(pane), number=3)
+        self.until(lambda: self.left.menu and self.left.menu.get_mapped(), "the menu opens")
+        menu = self.left.menu
+        self.click(self.widget(menu, label=text))
+        self.until(lambda: not menu.get_mapped(), "the menu closes")
+
+    def shape(self, window, tab=0):
+        return self.left.shape(self.window.state["windows"][window]["tabs"][tab]["layout"])
+
+    def test_split_and_delete(self):
+        self.choose(self.left.panes[1], "左右分割")
+        self.becomes(["VPaned", 0.5, ["T", ["HPaned", 0.5, ["T", "T"]]]], lambda: self.shape(0))
+        self.becomes(2, lambda: self.left.selected)
+        # Drawn where it will be: beside the other one
+        (x1, y1), (x2, y2) = self.place(self.left.panes[1]), self.place(self.left.panes[2])
+        self.assertEqual(y1, y2)
+        self.assertLess(x1, x2)
+        self.choose(self.left.panes[2], "上下分割")
+        self.becomes(["HPaned", 0.5, ["T", ["VPaned", 0.5, ["T", "T"]]]], lambda: self.shape(0)[2][1])
+        self.choose(self.left.panes[0], "刪除這個窗格")  # the one with Claude
+        self.becomes(["HPaned", 0.5, ["T", ["VPaned", 0.5, ["T", "T"]]]], lambda: self.shape(0))
+        self.press("套用編輯")
+        self.until(lambda: self.disk()[0]["tabs"][0]["layout"]["type"] == "HPaned", "it is written")
+
+    def test_only_pane_of_a_tab(self):
+        self.choose(self.left.panes[2], "刪除這個 tab")
+        self.becomes(["t2", "t3"], lambda: self.outline()[1][1])
+        self.press("復原編輯")
+        self.becomes(3, lambda: len(self.outline()[1][1]))
+        loop.call(lambda: self.left.on_fold(0))
+        self.choose(self.left.panes[-1], "刪除這個視窗")
+        self.becomes(["one", "two"], lambda: [n for n, _ in self.outline()])
+
+    def test_edit_from_the_menu_and_none_on_the_right(self):
+        screen.click(self.place(self.right.panes[0]), number=3)
+        time.sleep(0.3)
+        self.assertIsNone(self.right.menu)
+        self.choose(self.left.panes[1], "編輯…")
+        self.assertEqual(loop.call(self.dialog(ui.SettingsDialog).combo.get_active), 1)
 
 
 class Dragging(Dashboard):

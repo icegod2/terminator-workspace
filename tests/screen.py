@@ -1,6 +1,7 @@
 """A screen of its own with a mouse and a keyboard, for testing the dashboard.
 
-The X server is Xvfb (invisible) or Xephyr (a window on the desktop). Input is
+The X server is Xvfb, which cannot be seen, or with WSDASH_TEST_VISIBLE=1 Xephyr,
+a window on the desktop in which the tests can be watched. Input is
 sent through the XTest extension, which programs cannot tell from real input.
 The desktop's own mouse and keyboard are never touched.
 """
@@ -27,11 +28,11 @@ class Screen:
 
     @classmethod
     def open(cls):
-        if shutil.which("Xvfb"):
-            command = ["Xvfb", "-screen", "0", "%dx%dx24" % SIZE]
-        elif shutil.which("Xephyr") and os.environ.get("DISPLAY"):
+        if os.environ.get("WSDASH_TEST_VISIBLE"):
             command = ["Xephyr", "-screen", "%dx%d" % SIZE, "-title", "wsdash 介面測試"]
         else:
+            command = ["Xvfb", "-screen", "0", "%dx%dx24" % SIZE]
+        if not shutil.which(command[0]):
             return None
         try:
             ctypes.CDLL("libXtst.so.6")
@@ -62,14 +63,14 @@ class Screen:
     def move(self, place):
         self._send("XTestFakeMotionEvent", -1, int(place[0]), int(place[1]))
 
-    def button(self, down):
-        self._send("XTestFakeButtonEvent", 1, int(down))
+    def button(self, down, number=1):
+        self._send("XTestFakeButtonEvent", number, int(down))
 
-    def click(self, place, times=1):
+    def click(self, place, times=1, number=1):
         self.move(place)
         for _ in range(times):
-            self.button(True)
-            self.button(False)
+            self.button(True, number)
+            self.button(False, number)
 
     def carry(self, start, end):
         """Press at one place and move to another, without letting go."""

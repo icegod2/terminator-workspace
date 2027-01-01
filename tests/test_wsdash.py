@@ -289,6 +289,23 @@ class Config(unittest.TestCase):
         self.assertEqual(shlex.split(restore.run_line("/a b", line)), ["cd", "--", "/a b", "&&", "bash", "-ic", line])
 
 
+class Splits(unittest.TestCase):
+    def test_split_and_remove(self):
+        a, b = dict(term("/a", command={"line": "x"}), profile="p"), term("/b")
+        st = state(window(split(a, b)))
+        layout = st["windows"][0]["tabs"][0]["layout"]
+        new = S.split(layout["children"][0], "VPaned")
+        S.validate(st)
+        self.assertEqual(new, dict(term("/a"), profile="p"))
+        self.assertEqual(layout, split(split(dict(term("/a", command={"line": "x"}), profile="p"), new, "VPaned"), b))
+        old = layout["children"][0]["children"][0]
+        self.assertTrue(S.remove(layout, old))
+        self.assertEqual(layout, split(new, b))
+        self.assertTrue(S.remove(layout, layout["children"][1]))
+        self.assertEqual(layout, new)
+        self.assertFalse(S.remove(layout, layout))
+
+
 class Counterpart(unittest.TestCase):
     def test_found_by_session_then_by_name(self):
         st = state(window(term(), name="x"), window(term(tmux={"session": "s"}), name="y"),

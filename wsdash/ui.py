@@ -56,7 +56,7 @@ DRAG = [Gtk.TargetEntry.new("application/x-wsdash-window", Gtk.TargetFlags.SAME_
 class Pane(Gtk.Button):
     """One terminal in the drawing."""
 
-    def __init__(self, on_click, on_double=None):
+    def __init__(self, on_click, on_double=None, on_menu=None):
         super().__init__()
         self.double = False
         self.get_style_context().add_class("pane")
@@ -65,6 +65,9 @@ class Pane(Gtk.Button):
         self.shown = None
         if on_click:
             def on_press(_pane, event):
+                if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
+                    on_menu(event)
+                    return True
                 self.double = event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS and event.button == 1
                 return False
 
@@ -124,7 +127,7 @@ class Pane(Gtk.Button):
             [f"{k}: " + (BY_KEY[k].describe(d) if k == "command" else
                          ", ".join(v for v in d.values() if isinstance(v, str)))
              for k, d in S.all_programs(term) if isinstance(d, dict)] + [term["cwd"]]
-            + (["雙擊可在小視窗編輯"] if self.get_can_focus() else [])))
+            + (["雙擊可在小視窗編輯，右鍵可分割或刪除"] if self.get_can_focus() else [])))
         self.show_all()
 
 
@@ -133,12 +136,14 @@ class LayoutView(Gtk.Box):
 
     def __init__(self, empty_text, on_select=None, on_delete=None,
                  on_rename=None, on_add_tab=None, on_open=None,
-                 on_delete_tab=None, draggable=False):
+                 on_delete_tab=None, on_split=None, on_delete_pane=None,
+                 draggable=False):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=14, border_width=12)
         self.set_vexpand(False)  # the panes inside ask for more; stay at the top
         self.empty_text, self.on_select, self.on_delete = empty_text, on_select, on_delete
         self.on_rename, self.on_add_tab, self.on_open = on_rename, on_add_tab, on_open
         self.on_delete_tab = on_delete_tab
+        self.on_split, self.on_delete_pane, self.menu = on_split, on_delete_pane, None
         self.draggable, self.dragged = draggable, None  # (key, copy of the window, tab number or None)
         self.end_rename = lambda revert=False: None  # replaced while a name is typed
         self.signature, self.windows = None, []
@@ -415,11 +420,29 @@ class LayoutView(Gtk.Box):
         self.select(self.selected if self.selected is not None
                     and self.selected < len(self.panes) else None)
 
+    def show_menu(self, index, event):
+        self.end_rename()
+        self.on_select(index)
+        window, tab, path, _ = list(S.all_terminals({"windows": self.windows}))[index]
+        delete = "刪除這個窗格" if path else "刪除這個 tab" if len(window["tabs"]) > 1 else "刪除這個視窗"
+        self.menu = Gtk.Menu(attach_widget=self)
+        for text, action, *args in (("編輯…", self.on_open),
+                                    ("左右分割", self.on_split, "HPaned"),
+                                    ("上下分割", self.on_split, "VPaned"),
+                                    (delete, self.on_delete_pane)):
+            item = Gtk.MenuItem(label=text)
+            # Not now: the pane may go away, and a dialog would keep the menu
+            item.connect("activate", lambda _i, action=action, args=args:
+                         GLib.idle_add(lambda: action(index, *args) and False))
+            self.menu.append(item)
+        self.menu.show_all()
+        self.menu.popup_at_pointer(event)
+
     def draw(self, node):
         if node["type"] == "Terminal":
             index = len(self.panes)
             pane = Pane(self.on_select and (lambda: self.on_select(index)),
-                        lambda: self.on_open(index))
+                        lambda: self.on_open(index), lambda event: self.show_menu(index, event))
             self.panes.append(pane)
             pane.set_hexpand(True)
             pane.set_vexpand(True)
@@ -920,7 +943,7 @@ class Dashboard(Gtk.ApplicationWindow):
 
         self.saved_view = LayoutView("還沒有手動存檔。按「儲存現況」記下目前的工作區。",
                                      self.on_select, self.on_delete, self.on_rename, self.on_add_tab,
-                                     self.on_open, self.on_delete_tab)
+                                     self.on_open, self.on_delete_tab, self.on_split, self.on_delete_pane)
         self.live_view = LayoutView("沒有可讀取的 Terminator 視窗", draggable=True)
         self.drag_timer, self.drag_place = 0, None
         self.partial = set()  # running windows that cannot be read completely
@@ -938,7 +961,7 @@ class Dashboard(Gtk.ApplicationWindow):
             head.set_size_request(-1, 30)
             head.pack_start(label(title, "column"), False, False, 0)
             if view is self.saved_view:
-                head.pack_start(label("雙擊 tab 或窗格可編輯", "dim"), False, False, 0)
+                head.pack_start(label("雙擊編輯，右鍵分割或刪除窗格", "dim"), False, False, 0)
             else:
                 head.pack_start(label("把視窗或 tab 拖到左邊可加入存檔", "dim"), False, False, 0)
             head.pack_end(view.fold_all, False, False, 0)
@@ -1217,6 +1240,26 @@ class Dashboard(Gtk.ApplicationWindow):
         self.notify_user("\n".join(
             [f"已{done}「{S.window_label(target)}」的 tab「{S.tab_label(tab, index)}」。"
              "按「套用編輯」寫入存檔，或按「復原編輯」取消。"] + remarks), bool(remarks))
+
+    def on_split(self, index, kind):
+        """A new shell beside or below a pane of the save."""
+        terms = [x[3] for x in S.all_terminals(self.state)]
+        S.split(terms[index], kind)
+        self.saved_view.selected = index + 1  # the new one follows its origin
+        self.edited()
+
+    def on_delete_pane(self, index):
+        window, tab, path, term = list(S.all_terminals(self.state))[index]
+        if not path:
+            number = next(i for i, w in enumerate(self.state["windows"]) if w is window)
+            self.on_delete_tab(number, next(i for i, t in enumerate(window["tabs"]) if t is tab))
+            return
+        name = S.describe(term, self.ctx)
+        S.remove(tab["layout"], term)
+        self.saved_view.selected = None
+        self.edited()
+        self.notify_user(f"已移除「{S.window_label(window)}」的窗格「{name}」。"
+                         "按「套用編輯」寫入存檔，或按「復原編輯」取消。")
 
     def on_delete_tab(self, number, tab):
         """Drop a tab from the save, and its window if there is no other."""
