@@ -6,6 +6,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import tempfile
 import time
 
@@ -14,6 +15,7 @@ from .providers import BY_KEY, validate_programs
 # Each kind of snapshot has its own allowance, so that autosaves never push out
 # what the user saved. Snapshots named by the user are kept for good.
 KEEP = {"": 50, "auto": 50, "reboot": 10}
+FIRST_TITLE = "手動存檔"  # of a save that was never given a name
 
 
 class Conflict(Exception):
@@ -105,6 +107,7 @@ def validate(state):
 
     need(isinstance(state, dict) and state.get("version") == 1, "不支援的存檔版本")
     need(isinstance(state.get("windows"), list), "缺少 windows")
+    need(text(state.get("title", "")), "存檔名稱格式錯誤")
     for w in state["windows"]:
         need(isinstance(w, dict) and text(w.get("name", "")), "視窗名稱格式錯誤")
         for key in ("size", "position"):
@@ -331,14 +334,127 @@ def dumps(data):
 
 
 class Store:
-    """current.json belongs to the user: only saving, editing and going back to
-    a snapshot change it. auto.json belongs to autosave."""
+    """The user's saves are current.json, the first one, and saves/*.json; only
+    the user changes them. One of them is active: the one shown, edited and
+    saved to. auto.json belongs to autosave."""
+
+    FIRST = "current"
 
     def __init__(self, folder=None):
         self.folder = private_dir(folder or state_dir())
-        self.path = os.path.join(self.folder, "current.json")
+        self.save_dir = private_dir(os.path.join(self.folder, "saves"))
         self.auto_path = os.path.join(self.folder, "auto.json")
         self.snapshot_dir = private_dir(os.path.join(self.folder, "snapshots"))
+        self._known = {}  # path -> (time and size, description), for saves()
+        # Kept here, so that another program cannot change it under an edit
+        self.active = self._last_active()
+
+    # --- several saves
+
+    def _file(self, key):
+        return os.path.join(self.folder, "current.json") if key == self.FIRST \
+            else os.path.join(self.save_dir, key + ".json")
+
+    @property
+    def path(self):
+        return self._file(self.active)
+
+    def _last_active(self):
+        try:
+            with open(os.path.join(self.folder, "active"), encoding="utf-8") as f:
+                key = f.read().strip()
+        except (OSError, ValueError):
+            key = self.FIRST
+        if re.fullmatch(r"[0-9-]+|current", key) and os.path.exists(self._file(key)):
+            return key
+        found = self.saves()
+        return found[0]["key"] if found else self.FIRST
+
+    def saves(self):
+        """What there is to choose from, the one saved last first."""
+        found = []
+        for path in [self._file(self.FIRST)] + glob.glob(
+                os.path.join(glob.escape(self.save_dir), "*.json")):
+            try:
+                info = os.stat(path)
+                stamp = info.st_mtime_ns, info.st_size
+                if self._known.get(path, (None,))[0] != stamp:
+                    self._known[path] = stamp, self._describe(path)
+                found.append(self._known[path][1])
+            except OSError:
+                continue
+        return sorted(found, key=lambda s: (s["saved_at"], s["key"]), reverse=True)
+
+    def _describe(self, path):
+        key = os.path.basename(path)[:-5]
+        try:
+            with open(path, encoding="utf-8") as f:
+                state = validate(json.load(f))
+        except (ValueError, Invalid):
+            return {"key": key, "title": "（已損壞）", "saved_at": "", "windows": None}
+        return {"key": key, "title": state.get("title") or FIRST_TITLE,
+                "saved_at": str(state.get("saved_at", "")), "windows": len(state["windows"])}
+
+    def title(self):
+        return next((s["title"] for s in self.saves() if s["key"] == self.active), FIRST_TITLE)
+
+    def find(self, title):
+        return next((s["key"] for s in self.saves() if s["title"] == title), None)
+
+    def unique(self, title):
+        """The title, with a number behind it if there is such a save already."""
+        name, n = title, 2
+        while self.find(name):
+            name, n = f"{title} ({n})", n + 1
+        return name
+
+    def switch(self, key):
+        if not os.path.exists(self._file(key)):
+            raise Invalid("這份存檔已經不在了")
+        self.active = key
+        write_private(os.path.join(self.folder, "active"), key + "\n")
+
+    def create(self, state, title):
+        """Keep a state as another save, which becomes the active one."""
+        state = dict(state, title=title)
+        validate(state)
+        with self._locked():
+            if self.find(title):
+                raise Invalid(f"已經有一份存檔叫「{title}」")
+            first = not self.saves()
+            key = self.FIRST if first else time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() % 10**9:09d}"
+            write_private(self._file(key), dumps(state))
+            self.switch(key)
+        return key
+
+    def rename(self, title):
+        with self._locked():
+            if self.find(title) not in (None, self.active):
+                raise Invalid(f"已經有一份存檔叫「{title}」")
+            state, _ = self.load()
+            if state is None:
+                raise Invalid("目前沒有存檔")
+            state["title"] = title
+            write_private(self.path, dumps(validate(state)))
+
+    def delete(self):
+        """Delete the active save, keeping it as a snapshot."""
+        with self._locked():
+            data, _ = self._read(self.path)
+            if data is not None:
+                try:
+                    self._snapshot(validate(json.loads(data)), "刪除前")
+                    os.unlink(self.path)
+                except (ValueError, Invalid):  # cannot be read: at least do not lose it
+                    os.replace(self.path, self.path + ".damaged")
+                self._prune()
+            found = self.saves()
+            if found:
+                self.switch(found[0]["key"])
+            else:
+                self.active = self.FIRST
+
+    # --- reading and writing
 
     def _read(self, path):
         try:
@@ -351,9 +467,10 @@ class Store:
     def digest(self):
         return self._read(self.path)[1]
 
-    def load(self, auto=False):
-        """(state or None, digest). Raises Invalid for a damaged file."""
-        data, digest = self._read(self.auto_path if auto else self.path)
+    def load(self, auto=False, key=None):
+        """(state or None, digest) of the active save, of the one with this key
+        or of the autosave. Raises Invalid for a damaged file."""
+        data, digest = self._read(self.auto_path if auto else self._file(key or self.active))
         if data is None:
             return None, None
         try:
@@ -372,7 +489,10 @@ class Store:
             if digest != expected:
                 raise Conflict("存檔已被其他程式更新")
             if data is not None:
-                self._snapshot(json.loads(data), f"{reason}前")
+                old = json.loads(data)
+                self._snapshot(old, f"{reason}前")
+                if old.get("title") and "title" not in state:
+                    state = dict(state, title=old["title"])
             write_private(self.path, dumps(state))
             self._prune()
         return self.digest()

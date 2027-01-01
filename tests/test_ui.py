@@ -633,8 +633,93 @@ class ManyWindows(Dashboard):
 class Saving(Dashboard):
     def test_save_what_runs(self):
         self.press("儲存現況")
+        dialog = self.dialog(ui.SaveDialog)
+        self.press("取代目前顯示的「手動存檔」", dialog)
+        self.press("儲存", dialog)
         self.until(lambda: len(self.disk()) == 2, "it is written")
         self.assertEqual(self.outline(self.disk()), [("live", ["l1", "l2"]), ("one", [""])])
+
+    def titles(self):
+        return sorted(s["title"] for s in self.window.store.saves())
+
+    def names(self):
+        return [n for n, _ in self.outline()]
+
+    def choose(self, title):
+        """Pick a save from the list, by the keyboard as the list is a menu."""
+        key = loop.call(lambda: self.window.store.find(title))
+        self.until(self.window.saves.is_sensitive, "the list can be used")
+        loop.call(lambda: self.window.saves.set_active_id(key))
+
+    def test_save_under_a_name_and_go_back(self):
+        self.press("儲存現況")
+        dialog = self.dialog(ui.SaveDialog)
+        self.until(lambda: dialog.get_focus() is dialog.entry, "the name can be typed")
+        self.assertTrue(loop.call(dialog.title))  # a name is proposed
+        screen.type("work")
+        screen.key("Return")
+        self.closed(dialog)
+        self.becomes(["work", "手動存檔"], self.titles)
+        self.becomes(["live", "one"], self.names)
+        self.until(lambda: "work" in (self.window.saves.get_active_text() or ""), "the list shows it")
+        self.assertEqual(len(self.disk()), 3)  # the first one is as it was
+        self.choose("手動存檔")
+        self.becomes(["one", "two", "three"], self.names)
+        # The same name again is refused
+        self.press("儲存現況")
+        dialog = self.dialog(ui.SaveDialog)
+        screen.type("work")
+        self.becomes("已經有同名的存檔", dialog.error.get_text)
+        self.assertFalse(loop.call(dialog.get_widget_for_response(Gtk.ResponseType.OK).get_sensitive))
+        self.press("取消", dialog)
+        self.closed(dialog)
+        self.assertEqual(loop.call(self.titles), ["work", "手動存檔"])
+
+    def test_edits_are_not_lost_by_choosing(self):
+        loop.call(lambda: self.window.store.create(self.saved, "work"))
+        loop.call(lambda: self.window.load(True))
+        self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(0)))
+        self.becomes(["two", "three"], self.names)
+        self.choose("手動存檔")
+        question = self.dialog(Gtk.MessageDialog)
+        self.press("取消", question)
+        self.closed(question)
+        self.until(lambda: "work" in self.window.saves.get_active_text(), "the list goes back")
+        self.assertEqual(loop.call(self.names), ["two", "three"])
+        self.choose("手動存檔")
+        self.press("套用", self.dialog(Gtk.MessageDialog))
+        self.becomes(["one", "two", "three"], self.names)
+        self.choose("work")
+        self.becomes(["two", "three"], self.names)
+
+    def test_rename_and_delete_a_save(self):
+        self.click(self.tip("修改這份手動存檔的名稱"))
+        dialog = self.dialog(ui.SaveDialog)
+        self.until(lambda: dialog.get_focus() is dialog.entry, "the name can be typed")
+        screen.type("home")
+        screen.key("Return")
+        self.closed(dialog)
+        self.becomes(["home"], self.titles)
+        loop.call(lambda: self.window.store.create(self.saved, "work"))
+        loop.call(lambda: self.window.load(True))
+        self.click(self.tip("刪除這份手動存檔"))
+        question = self.dialog(Gtk.MessageDialog)
+        self.press("刪除", question)
+        self.closed(question)
+        self.becomes(["home"], self.titles)
+        self.assertEqual(loop.call(lambda: self.window.store.snapshots()[0]["state"]["title"]), "work")
+
+    def test_snapshot_as_another_save(self):
+        self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(0)))
+        self.press("套用編輯")
+        self.until(lambda: len(self.disk()) == 2, "it is written")
+        self.press("快照…")
+        dialog = self.dialog(ui.SnapshotDialog)
+        self.click(loop.call(lambda: dialog.list.get_row_at_index(0)))
+        self.press("加為新的手動存檔", dialog)
+        self.becomes(2, lambda: len(self.titles()))
+        self.becomes(["one", "two", "three"], self.names)
+        self.assertEqual(len(self.disk()), 2)
 
     def test_restore_only_what_is_chosen(self):
         with mock.patch.object(ui.restore, "launch") as launch:
@@ -688,7 +773,7 @@ class Saving(Dashboard):
         self.press("快照…")
         dialog = self.dialog(ui.SnapshotDialog)
         self.click(loop.call(lambda: dialog.list.get_row_at_index(0)))
-        self.press("設為手動存檔", dialog)
+        self.press("取代目前的存檔", dialog)
         self.until(lambda: len(self.disk()) == 3, "it is back")
 
 

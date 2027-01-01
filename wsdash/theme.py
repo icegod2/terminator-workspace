@@ -103,6 +103,8 @@ textview, textview text { background-color: @raised; color: @text; }
 check, radio { background-image: none; background-color: @raised; color: @bg; border: 1px solid @dim;
   border-radius: 0; box-shadow: none; }
 check:checked { background-color: @green; border-color: @green; }
+radio { border-radius: 50%; }
+radio:checked { background-color: @green; border-color: @green; box-shadow: inset 0 0 0 3px @raised; }
 menu, .menu, .context-menu, popover { background-color: @raised; color: @text; border: 1px solid @line;
   border-radius: 0; }
 menuitem:hover { background-color: alpha(@amber, .22); color: @amber; }

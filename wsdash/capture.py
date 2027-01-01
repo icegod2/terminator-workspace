@@ -162,8 +162,9 @@ def new_state(windows):
             "boot_id": boot_id(), "windows": windows}
 
 
-def save(store, partial=False):
-    """Capture and store. Returns (saved?, problems, warnings)."""
+def save(store, partial=False, title=None):
+    """Capture and store, as a new save if a title is given. Returns (saved?,
+    problems, warnings)."""
     from .store import carry_over
     found = capture()
     problems, warnings = found["problems"], found["warnings"]
@@ -175,5 +176,8 @@ def save(store, partial=False):
     old, digest = store.load()
     if old:
         warnings += carry_over(old, state)
-    store.write(state, digest, "儲存現況")
+    if title:
+        store.create(state, title)
+    else:
+        store.write(state, digest, "儲存現況")
     return True, problems, warnings

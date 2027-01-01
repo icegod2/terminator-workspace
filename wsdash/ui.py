@@ -5,6 +5,7 @@ import os
 import shlex
 import signal
 import threading
+import time
 
 import gi
 
@@ -996,14 +997,65 @@ class RestoreDialog(Gtk.Dialog):
         self.set_response_sensitive(Gtk.ResponseType.OK, number > 0)
 
 
+class SaveDialog(Gtk.Dialog):
+    """Asks for the name of a save."""
+
+    def __init__(self, parent, heading, button, title, shown=None):
+        """shown: title of the save that could be replaced instead."""
+        super().__init__(title=heading, transient_for=parent, modal=True, default_width=460)
+        self.add_buttons("取消", Gtk.ResponseType.CANCEL, button, Gtk.ResponseType.OK)
+        self.set_default_response(Gtk.ResponseType.OK)
+        self.store, self.same = parent.store, title if button == "修改" else None
+        area = self.get_content_area()
+        area.set_border_width(12)
+        area.set_spacing(8)
+        self.entry = Gtk.Entry(text=title, activates_default=True, placeholder_text="存檔名稱", max_length=80)
+        self.error = label("", "error", wrap=True)
+        self.replace = None
+        if shown is not None:
+            self.new = Gtk.RadioButton(label="存成新的一份，名稱：")
+            area.add(self.new)
+            self.entry.set_margin_start(26)
+            self.error.set_margin_start(26)
+        else:
+            area.add(label("名稱："))
+        area.add(self.entry)
+        area.add(self.error)
+        if shown is not None:
+            self.replace = Gtk.RadioButton(label=f"取代目前顯示的「{shown}」", group=self.new)
+            area.add(self.replace)
+            area.add(label("原本的內容會留一份快照。", "dim", margin_start=26))
+            self.replace.connect("toggled", self.check)
+        self.entry.connect("changed", self.check)
+        self.show_all()
+        self.check()
+        self.entry.grab_focus()
+
+    def title(self):
+        return self.entry.get_text().strip()
+
+    def replaces(self):
+        return bool(self.replace and self.replace.get_active())
+
+    def check(self, *_):
+        title, error = self.title(), ""
+        if not title:
+            error = "請輸入名稱"
+        elif title != self.same and self.store.find(title):
+            error = "已經有同名的存檔"
+        self.entry.set_sensitive(not self.replaces())
+        self.error.set_text("" if self.replaces() else error)
+        self.set_response_sensitive(Gtk.ResponseType.OK, self.replaces() or not error)
+
+
 class SnapshotDialog(Gtk.Dialog):
-    RESTORE = 1
+    RESTORE, ADD = 1, 2
 
     def __init__(self, parent, store, current):
         super().__init__(title="快照", transient_for=parent, modal=True,
                          default_width=860, default_height=520)
         self.store, self.current = store, current
-        self.add_buttons("關閉", Gtk.ResponseType.CLOSE, "設為手動存檔", self.RESTORE)
+        self.add_buttons("關閉", Gtk.ResponseType.CLOSE, "取代目前的存檔", self.RESTORE, "加為新的手動存檔", self.ADD)
         area = self.get_content_area()
         area.set_border_width(10)
         area.set_spacing(8)
@@ -1040,7 +1092,8 @@ class SnapshotDialog(Gtk.Dialog):
             content.add(label(snap.get("name") or snap.get("reason") or "快照",
                               "heading" if snap.get("name") else None,
                               ellipsize=Pango.EllipsizeMode.END))
-            kind = {"auto": "自動　", "reboot": "自動　"}.get(snap.get("kind"), "")
+            kind = {"auto": "自動　", "reboot": "自動　"}.get(snap.get("kind")) or \
+                (f"「{snap['state']['title']}」" if snap["state"].get("title") else "")
             content.add(label(f"{kind}{when}　{len(snap['state']['windows'])} 個視窗", "dim-label"))
             row.add(content)
             self.list.add(row)
@@ -1052,7 +1105,8 @@ class SnapshotDialog(Gtk.Dialog):
         return row.snap if row else None
 
     def on_select(self, _list, row):
-        self.set_response_sensitive(self.RESTORE, bool(row))
+        for response in (self.RESTORE, self.ADD):
+            self.set_response_sensitive(response, bool(row))
         self.rename.set_sensitive(bool(row))
         buffer = self.diff.get_buffer()
         buffer.set_text("")
@@ -1151,9 +1205,11 @@ class Dashboard(Gtk.ApplicationWindow):
             column = box(spacing=0)
             head = box(False, margin_start=12, margin_end=12, margin_top=6)
             head.set_size_request(-1, 30)
-            head.pack_start(label(title, "column"), False, False, 0)
+            name = label(title, "column")
+            head.pack_start(name, False, False, 0)
             if view is self.saved_view:
-                head.pack_start(label("雙擊編輯，右鍵分割或刪除窗格", "dim"), False, False, 0)
+                name.set_tooltip_text("雙擊編輯，右鍵分割或刪除窗格")
+                head.pack_start(self.chooser(), True, True, 0)
             else:
                 head.pack_start(label("把視窗或 tab 拖到左邊可加入存檔", "dim"), False, False, 0)
             head.pack_end(view.fold_all, False, False, 0)
@@ -1194,13 +1250,105 @@ class Dashboard(Gtk.ApplicationWindow):
         self.stop = threading.Event()
         threading.Thread(target=self.poll, daemon=True).start()
 
+    # --- several saves
+
+    def chooser(self):
+        """Picks which of the user's saves is shown."""
+        row = box(False, 2)
+        self.saves, self.listed = Gtk.ComboBoxText(tooltip_text="選擇要顯示哪一份手動存檔"), None
+        for cell in self.saves.get_cells():
+            cell.set_property("ellipsize", Pango.EllipsizeMode.END)
+        self.saves.connect("changed", self.on_choose)
+
+        def tool(icon, tip, handler):
+            b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+            b.set_relief(Gtk.ReliefStyle.NONE)
+            b.set_tooltip_text(tip)
+            b.connect("clicked", lambda *_: handler())
+            return b
+        self.rename_save = tool("document-edit-symbolic", "修改這份手動存檔的名稱", self.on_rename_save)
+        self.delete_save = tool("user-trash-symbolic", "刪除這份手動存檔", self.on_delete_save)
+        row.pack_start(self.saves, True, True, 0)
+        row.pack_start(self.rename_save, False, False, 0)
+        row.pack_start(self.delete_save, False, False, 0)
+        return row
+
+    def show_saves(self):
+        found = self.store.saves()
+        rows = [(s["key"], s["title"] + ("" if s["windows"] is None else
+                 f"　{s['saved_at'][5:16].replace('T', ' ')} · {s['windows']} 個視窗")) for s in found]
+        shown = rows, self.store.active
+        if shown != self.listed and not self.saves.get_property("popup-shown"):
+            self.listed = None  # the changes below are not the user's
+            self.saves.remove_all()
+            for key, text in rows:
+                self.saves.append(key, text)
+            self.saves.set_active_id(self.store.active)
+            self.listed = shown
+        for w in (self.saves, self.rename_save, self.delete_save):
+            w.set_sensitive(bool(rows) and not self.busy)
+        self.rename_save.set_sensitive(bool(self.state) and not self.busy)
+
+    def on_choose(self, _combo):
+        key = self.saves.get_active_id()
+        if self.listed and key and key != self.store.active:
+            # Not now: a question must not open inside the signal of the list
+            GLib.idle_add(lambda: self.choose_save(key) and False)
+
+    def choose_save(self, key):
+        if self.settle_edits():
+            try:
+                self.store.switch(key)
+            except (S.Invalid, OSError) as e:
+                self.notify_user(str(e), True)
+            else:
+                self.info.hide()
+            self.saved_view.folded = set()
+            self.load(True)
+        self.listed = None  # show what is active, also after "cancel"
+        self.show_saves()
+
+    def on_rename_save(self):
+        if not self.settle_edits() or not self.state:
+            return
+        title = self.ask_title("修改存檔名稱", "修改", self.store.title())
+        if title and title != self.store.title():
+            try:
+                self.store.rename(title)
+            except (S.Invalid, OSError) as e:
+                self.notify_user(f"沒有改名：{e}", True)
+            self.load()
+
+    def on_delete_save(self):
+        title = self.store.title()
+        if self.ask(f"要刪除手動存檔「{title}」嗎？",
+                    "不會影響執行中的視窗，也不會動到其他存檔。刪除前會留一份快照，可從「快照…」找回。",
+                    "刪除") != 0:
+            return
+        try:
+            self.store.delete()
+        except OSError as e:
+            self.notify_user(f"沒有刪除：{e}", True)
+            return
+        self.saved_view.folded = set()
+        self.load(True)
+        self.notify_user(f"已刪除「{title}」，可從「快照…」找回。")
+
+    def ask_title(self, heading, button, title):
+        dialog = SaveDialog(self, heading, button, title)
+        ok = dialog.run() == Gtk.ResponseType.OK
+        title = dialog.title()
+        dialog.destroy()
+        return title if ok else None
+
     # --- state
 
     @property
     def dirty(self):
         return self.state != self.original
 
-    def load(self):
+    def load(self, other=False):
+        """Read the save again; other: it is a different one than before."""
         self.saved_view.end_rename()
         folds = [id(w) in self.saved_view.folded for w in (self.state or {"windows": []})["windows"]]
         try:
@@ -1211,7 +1359,7 @@ class Dashboard(Gtk.ApplicationWindow):
             self.notify_user(f"無法讀取存檔：{e}。可從「快照…」回復舊版。", True)
         self.original = copy.deepcopy(self.state)
         windows = (self.state or {"windows": []})["windows"]
-        if len(windows) == len(folds):  # most likely the same ones, read again
+        if len(windows) == len(folds) and not other:  # most likely the same ones, read again
             self.saved_view.folded = {id(w) for w, folded in zip(windows, folds) if folded}
         self.saved_view.selected = None
         self.refresh()
@@ -1230,6 +1378,7 @@ class Dashboard(Gtk.ApplicationWindow):
                       (self.restore_button, True), (self.save_button, True),
                       (self.snapshot_button, True)):
             b.set_sensitive(on and not self.busy)
+        self.show_saves()
         self.show_offer()
 
     def show_offer(self):
@@ -1755,28 +1904,38 @@ class Dashboard(Gtk.ApplicationWindow):
             return True
         return answer == 1 and self.on_apply()
 
-    def on_save(self, partial=False):
+    def on_save(self):
+        """Ask where to: a save of its own, or in place of the one shown."""
         if self.damaged:
-            self.notify_user("存檔已損壞，請先從「快照…」回復，或移走 " + self.store.path, True)
+            self.notify_user("這份存檔已損壞。請先選擇或刪除它，或從「快照…」回復。", True)
             return
         if not self.settle_edits():
             return
+        dialog = SaveDialog(self, "儲存現況", "儲存", self.store.unique(time.strftime("%m/%d %H:%M")),
+                            self.store.title() if self.state else None)
+        ok = dialog.run() == Gtk.ResponseType.OK
+        title = None if dialog.replaces() else dialog.title()
+        dialog.destroy()
+        if ok:
+            self.save(title)
 
+    def save(self, title, partial=False):
+        """title: of a new save, or None to replace the one shown."""
         def done(result):
             if isinstance(result, Exception):
                 self.notify_user(f"沒有儲存：{result}", True)
                 return
             ok, problems, warnings = result
             if ok:
-                self.load()
-                self.notify_user("\n".join(["已儲存目前的工作區。"] + problems + warnings),
+                self.load(bool(title))
+                self.notify_user("\n".join([f"已儲存為「{self.store.title()}」。"] + problems + warnings),
                                  bool(problems or warnings))
             elif problems and not partial and self.live_view.panes:
                 if self.ask("有視窗讀不到", "\n".join(problems), "只儲存讀得到的部分") == 0:
-                    GLib.idle_add(lambda: self.on_save(True) and False)
+                    GLib.idle_add(lambda: self.save(title, True) and False)
             else:
                 self.notify_user("沒有儲存：" + "\n".join(problems), True)
-        self.background(lambda: capture.save(self.store, partial), done)
+        self.background(lambda: capture.save(self.store, partial, title), done)
 
     def on_restore(self, key="manual"):
         if not self.settle_edits():
@@ -1812,20 +1971,29 @@ class Dashboard(Gtk.ApplicationWindow):
         if not self.settle_edits():
             return
         dialog = SnapshotDialog(self, self.store, self.state or {"windows": []})
-        chosen = dialog.chosen() if dialog.run() == SnapshotDialog.RESTORE else None
+        answer = dialog.run()
+        chosen = dialog.chosen() if answer in (SnapshotDialog.RESTORE, SnapshotDialog.ADD) else None
         dialog.destroy()
         if not chosen:
             return
+        state = {k: v for k, v in chosen["state"].items() if k != "title"}
         try:
+            if answer == SnapshotDialog.ADD:
+                when = str(chosen.get("created", ""))[5:16].replace("-", "/").replace("T", " ")
+                title = chosen.get("name") or f"{chosen['state'].get('title') or '快照'} {when}"
+                self.store.create(state, self.store.unique(title))
+                self.load(True)
+                self.notify_user(f"已加為新的手動存檔「{self.store.title()}」，其他存檔沒有變動。")
+                return
             if self.damaged:
                 os.replace(self.store.path, self.store.path + ".damaged")
                 self.digest = None
-            self.store.write(chosen["state"], self.digest, "回復快照")
+            self.store.write(state, self.digest, "回復快照")
         except (S.Conflict, S.Invalid, OSError) as e:
             self.notify_user(f"沒有回復：{e}", True)
             return
         self.load()
-        self.notify_user("已設為手動存檔，原本的版本也已建立快照。")
+        self.notify_user(f"已取代「{self.store.title()}」，原本的版本也已建立快照。")
 
     def on_close(self, *_):
         if not self.settle_edits():

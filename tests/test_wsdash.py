@@ -100,6 +100,67 @@ class Store(TempDirs):
             self.store.write(state(window(term(), name="mine")), digest, "c")
         self.assertEqual(self.store.load()[0], other)
 
+    def titles(self):
+        return sorted(s["title"] for s in self.store.saves())
+
+    def test_several_saves(self):
+        one, two = state(window(term(), name="1")), state(window(term(), name="2"))
+        self.store.write(one, None, "a")
+        self.assertEqual(self.store.title(), "手動存檔")
+        first = self.store.active
+        self.store.create(two, "work")
+        self.assertEqual(self.titles(), ["work", "手動存檔"])
+        self.assertEqual(self.store.load()[0], dict(two, title="work"))
+        self.assertEqual(self.store.load(key=first)[0], one)
+        self.assertEqual(S.Store().active, self.store.active)  # remembered
+        for title in ("work", "手動存檔"):
+            with self.assertRaises(S.Invalid):
+                self.store.create(one, title)
+        self.assertEqual(self.store.unique("work"), "work (2)")
+        # Replacing the contents keeps the name; the other save is left alone
+        self.store.write(one, self.store.digest(), "b")
+        self.assertEqual(self.store.title(), "work")
+        self.store.switch(first)
+        self.assertEqual(self.store.load()[0], one)
+        self.store.rename("home")
+        self.assertEqual(self.titles(), ["home", "work"])
+        with self.assertRaises(S.Invalid):
+            self.store.rename("work")
+        self.assertEqual(os.stat(self.store.path).st_mode & 0o777, 0o600)
+
+    def test_delete_a_save(self):
+        self.store.write(state(window(term(), name="1")), None, "a")
+        self.store.create(state(window(term(), name="2")), "work")
+        self.store.delete()
+        self.assertEqual(self.titles(), ["手動存檔"])
+        self.assertEqual(self.store.snapshots()[0]["state"]["title"], "work")
+        self.store.delete()
+        self.assertEqual((self.store.saves(), self.store.load()), ([], (None, None)))
+        self.store.create(state(window(term())), "again")
+        self.assertEqual(S.Store().title(), "again")
+
+    def test_damaged_saves(self):
+        self.store.write(state(window(term())), None, "a")
+        self.store.create(state(window(term())), "work")
+        with open(self.store.path, "w") as f:
+            f.write("{")
+        self.assertEqual(self.titles(), ["手動存檔", "（已損壞）"])
+        path = self.store.path
+        self.store.delete()
+        self.assertTrue(os.path.exists(path + ".damaged"))
+        self.assertEqual(self.store.title(), "手動存檔")
+        with open(os.path.join(self.store.folder, "active"), "w") as f:
+            f.write("../../etc/x")
+        self.assertEqual(S.Store().active, "current")
+
+    def test_all_saves_can_be_restored(self):
+        self.store.write(state(window(term())), None, "a")
+        self.store.create(state(window(term()), window(term())), "work")
+        found = autosave.sources(self.store)
+        self.assertEqual([k for k, _, _ in found], ["manual", "save:current"])
+        self.assertIn("「work」", found[0][1])
+        self.assertEqual([len(s["windows"]) for _, _, s in found], [2, 1])
+
     def test_prune_spares_named(self):
         digest = self.store.write(state(window(term())), None, "a")
         self.store.snapshot("重要")

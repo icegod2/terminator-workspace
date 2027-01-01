@@ -99,9 +99,13 @@ def restored(store):
 
 def sources(store):
     """Everything that can be restored: [(key, label, state)], the user's first."""
-    found = []
+    found, others = [], []
+    for s in store.saves():
+        if s["key"] != store.active and s["windows"]:
+            others.append(("save:" + s["key"], f"手動存檔「{s['title']}」",
+                           lambda key=s["key"]: store.load(key=key)[0]))
     for key, label, load in (
-            ("manual", "手動存檔", lambda: store.load()[0]),
+            ("manual", f"手動存檔「{store.title()}」", lambda: store.load()[0]), *others,
             ("reboot", "重開機前的自動儲存", lambda: before_reboot(store)),
             ("auto", "最近的自動儲存", lambda: store.load(auto=True)[0])):
         try:
