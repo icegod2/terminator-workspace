@@ -192,14 +192,17 @@ class Desktop:
                 w.minimize()
         if own and self.own:
             x, y, width, height, maximised = self.own
+            held = [0]
 
             def back():
-                """Ask again until it worked: while the contents are being
-                laid out for the other mode, their size wins."""
+                """Ask again until the size has held for a while: while the
+                contents are laid out for the other mode, their size wins."""
                 if self.window.get_mapped() and self.window.desktop is None:
+                    right = tuple(self.window.get_size()) == (width, height)
+                    held[0] = held[0] + 1 if right else 0
                     self.window.resize(width, height)
                     self.window.move(x, y)
-                    return tuple(self.window.get_size()) == (width, height)
+                    return held[0] > 10
                 return True
 
             def finish():

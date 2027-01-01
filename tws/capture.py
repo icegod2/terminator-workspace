@@ -13,13 +13,13 @@ from .i18n import noop, tr
 from .providers import BY_KEY, PROVIDERS, Context
 from .store import terminals
 
-PROFILE_PREFIX = "wsdash"
+PROFILE_PREFIX = "tws"
 
 
-def runtime_dir():  # must agree with plugin/workspace_dashboard.py
-    return os.environ.get("WSDASH_RUNTIME_DIR") or os.path.join(
+def runtime_dir():  # must agree with plugin/terminator_workspace.py
+    return os.environ.get("TWS_RUNTIME_DIR") or os.path.join(
         os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache"),
-        "workspace-dashboard")
+        "terminator-workspace")
 
 
 def ask(path, timeout=3.0):
@@ -59,9 +59,9 @@ def boot_id():
 
 
 def original_profile(name):
-    """Restored terminals run in a generated profile named wsdash:N:original."""
+    """Restored terminals run in a generated profile named tws:N:original."""
     parts = (name or "default").split(":", 2)
-    return parts[2] if len(parts) == 3 and parts[0] == PROFILE_PREFIX else name or "default"
+    return parts[2] if len(parts) == 3 and parts[1].isdigit() else name or "default"
 
 
 def enrich(term, ctx):

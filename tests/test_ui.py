@@ -14,7 +14,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
 from screen import Loop, Screen  # noqa: E402
-from test_wsdash import A, B, Ctx, claude, split, state, term, window  # noqa: E402
+from test_tws import A, B, Ctx, claude, split, state, term, window  # noqa: E402
 
 screen = loop = ui = Gtk = app = None
 
@@ -24,19 +24,19 @@ def setUpModule():
     screen = Screen.open()
     if not screen:
         raise unittest.SkipTest("介面測試需要 xvfb 與 libxtst6（sudo apt install xvfb），"
-                                "或設定 WSDASH_TEST_VISIBLE=1 以 Xephyr 顯示在畫面上")
+                                "或設定 TWS_TEST_VISIBLE=1 以 Xephyr 顯示在畫面上")
     unittest.addModuleCleanup(screen.close)
     env = mock.patch.dict(os.environ, DISPLAY=screen.name, GDK_BACKEND="x11", GTK_IM_MODULE="gtk-im-context-simple",
                           NO_AT_BRIDGE="1")
     env.start()
     unittest.addModuleCleanup(env.stop)
-    from wsdash import ui as module
+    from tws import ui as module
     ui, Gtk = module, module.Gtk
     Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
     loop = Loop()
     unittest.addModuleCleanup(loop.stop)
     # Only one per process can be registered; every test gets its own window
-    with mock.patch.dict(os.environ, WSDASH_STATE_DIR="/nonexistent"):
+    with mock.patch.dict(os.environ, TWS_STATE_DIR="/nonexistent"):
         app = ui.App()
     loop.call(lambda: app.register(None))
 
@@ -96,8 +96,8 @@ class Dashboard(unittest.TestCase):
                                     ui.S.all_terminals({"windows": [w]}))]}
                                for i, w in enumerate(self.live)],
                     "partial": set(self.partial), "problems": [], "warnings": [], "ctx": self.ctx}
-        for patch in (mock.patch.dict(os.environ, WSDASH_STATE_DIR=os.path.dirname(self.path),
-                                      WSDASH_RUNTIME_DIR=folder.name, CLAUDE_CONFIG_DIR=folder.name,
+        for patch in (mock.patch.dict(os.environ, TWS_STATE_DIR=os.path.dirname(self.path),
+                                      TWS_RUNTIME_DIR=folder.name, CLAUDE_CONFIG_DIR=folder.name,
                                       TMUX_TMPDIR=folder.name),
                       mock.patch.object(ui.capture, "capture", capture),
                       mock.patch.object(ui.capture, "unattached", lambda _ctx: copy.deepcopy(self.background)),
@@ -514,7 +514,7 @@ class Working(Dashboard):
         self.becomes(True, lambda: self.window.dirty)
         self.enter()
         self.becomes("● 未套用", self.window.header.get_custom_title().get_text)
-        self.assertEqual(loop.call(self.window.get_title), "Workspace Dashboard")
+        self.assertEqual(loop.call(self.window.get_title), "Terminator Workspace")
         time.sleep(0.4)
         self.press("備份模式")
         self.becomes(["t2", "t3"], lambda: self.outline()[1][1])

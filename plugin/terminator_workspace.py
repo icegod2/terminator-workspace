@@ -1,4 +1,4 @@
-"""Terminator plugin: tell Workspace Dashboard how the windows are laid out.
+"""Terminator plugin: tell Terminator Workspace how the windows are laid out.
 
 Listens on two private Unix sockets. Whoever connects to PID.sock gets one JSON
 document and is disconnected; nothing is read from the client. PID.show takes
@@ -16,14 +16,14 @@ from terminatorlib.factory import Factory
 from terminatorlib.terminator import Terminator
 from terminatorlib.util import err
 
-AVAILABLE = ["WorkspaceDashboard"]
+AVAILABLE = ["TerminatorWorkspace"]
 PROTOCOL = 1
 
 
 def runtime_dir():
-    return os.environ.get("WSDASH_RUNTIME_DIR") or os.path.join(
+    return os.environ.get("TWS_RUNTIME_DIR") or os.path.join(
         os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache"),
-        "workspace-dashboard")
+        "terminator-workspace")
 
 
 def describe_node(widget):
@@ -96,7 +96,7 @@ def describe():
             "windows": [w for w in windows if w["tabs"]]}
 
 
-class WorkspaceDashboard(plugin.Plugin):
+class TerminatorWorkspace(plugin.Plugin):
     capabilities = ["session"]
 
     def __init__(self):
@@ -128,7 +128,7 @@ class WorkspaceDashboard(plugin.Plugin):
             client.settimeout(0.5)
             client.sendall(answer(client))
         except OSError as ex:
-            err("WorkspaceDashboard: %s" % ex)
+            err("TerminatorWorkspace: %s" % ex)
         finally:
             client.close()
         return True
@@ -146,7 +146,7 @@ class WorkspaceDashboard(plugin.Plugin):
         except OSError:
             raise
         except Exception as ex:
-            err("WorkspaceDashboard: %s" % ex)
+            err("TerminatorWorkspace: %s" % ex)
             return b"no"
 
     def unload(self):

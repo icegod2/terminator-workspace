@@ -53,7 +53,7 @@ def short(path):
 
 
 # Only within this program: what is dragged stays in LayoutView.dragged
-DRAG = [Gtk.TargetEntry.new("application/x-wsdash-window", Gtk.TargetFlags.SAME_APP, 0)]
+DRAG = [Gtk.TargetEntry.new("application/x-tws-window", Gtk.TargetFlags.SAME_APP, 0)]
 
 
 class Pane(Gtk.Button):
@@ -1051,9 +1051,9 @@ class PreferencesDialog(Gtk.Dialog):
             area.add(b)
 
         area.add(label(tr("關於"), "column", margin_top=8))
-        area.add(label("Workspace Dashboard", "heading"))
+        area.add(label("Terminator Workspace", "heading"))
         area.add(label(tr("版本 {}", __version__), selectable=True, can_focus=False))
-        area.add(label(tr("檢視、編輯、儲存與還原 Terminator 工作區"), "dim about", wrap=True))
+        area.add(label(tr("快速切換、儲存與還原 Terminator 工作區"), "dim about", wrap=True))
         area.add(self.error)
         self.show_all()
 
@@ -1218,7 +1218,7 @@ class SnapshotDialog(Gtk.Dialog):
 
 class Dashboard(Gtk.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="Workspace Dashboard",
+        super().__init__(application=app, title="Terminator Workspace",
                          default_width=1240, default_height=820)
         self.store = S.Store()
         self.ctx = None
@@ -1227,7 +1227,7 @@ class Dashboard(Gtk.ApplicationWindow):
         self.busy = False
         self.editing = False  # in a SettingsDialog
 
-        self.header = Gtk.HeaderBar(title="Workspace Dashboard", show_close_button=True)
+        self.header = Gtk.HeaderBar(title="Terminator Workspace", show_close_button=True)
         self.set_titlebar(self.header)
         self.tools = box(False, 8)  # a line of its own, only in the backup mode
         self.tools.get_style_context().add_class("tools")
@@ -2125,9 +2125,9 @@ class Dashboard(Gtk.ApplicationWindow):
 class App(Gtk.Application):
     def __init__(self):
         # A separate state folder (used for testing) gets its own instance
-        flags = Gio.ApplicationFlags.NON_UNIQUE if os.environ.get("WSDASH_STATE_DIR") \
+        flags = Gio.ApplicationFlags.NON_UNIQUE if os.environ.get("TWS_STATE_DIR") \
             else Gio.ApplicationFlags.FLAGS_NONE
-        super().__init__(application_id="local.workspace.Dashboard", flags=flags)
+        super().__init__(application_id="io.github.icegod2.TerminatorWorkspace", flags=flags)
 
         self.provider = None
 

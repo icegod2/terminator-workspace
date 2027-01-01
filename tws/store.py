@@ -28,9 +28,9 @@ class Invalid(Exception):
 
 
 def state_dir():
-    return os.environ.get("WSDASH_STATE_DIR") or os.path.join(
+    return os.environ.get("TWS_STATE_DIR") or os.path.join(
         os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
-        "workspace-dashboard")
+        "terminator-workspace")
 
 
 # --- Walking a state ------------------------------------------------------

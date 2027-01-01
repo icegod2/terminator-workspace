@@ -1,6 +1,6 @@
 """A screen of its own with a mouse and a keyboard, for testing the dashboard.
 
-The X server is Xvfb, which cannot be seen, or with WSDASH_TEST_VISIBLE=1 Xephyr,
+The X server is Xvfb, which cannot be seen, or with TWS_TEST_VISIBLE=1 Xephyr,
 a window on the desktop in which the tests can be watched. Input is
 sent through the XTest extension, which programs cannot tell from real input.
 The desktop's own mouse and keyboard are never touched.
@@ -28,8 +28,8 @@ class Screen:
 
     @classmethod
     def open(cls):
-        if os.environ.get("WSDASH_TEST_VISIBLE"):
-            command = ["Xephyr", "-screen", "%dx%d" % SIZE, "-title", "wsdash 介面測試"]
+        if os.environ.get("TWS_TEST_VISIBLE"):
+            command = ["Xephyr", "-screen", "%dx%d" % SIZE, "-title", "tws 介面測試"]
         else:
             command = ["Xvfb", "-screen", "0", "%dx%dx24" % SIZE]
         if not shutil.which(command[0]):

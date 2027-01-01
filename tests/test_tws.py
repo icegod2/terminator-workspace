@@ -20,9 +20,11 @@ from configobj import ConfigObj
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from wsdash import autosave, capture, i18n, procs, restore, settings, store as S, theme  # noqa: E402
-from wsdash.english import ENGLISH  # noqa: E402
-from wsdash.providers import BY_KEY  # noqa: E402
+from tws import autosave, capture, i18n, procs, restore, settings, store as S, theme  # noqa: E402
+from tws.english import ENGLISH  # noqa: E402
+from tws.providers import BY_KEY  # noqa: E402
+
+settings.DEFAULTS["language"] = settings.values["language"] = "zh"  # whatever the system uses
 
 A = "b049e040-0983-4626-a34e-8a628aa136b8"
 B = "c049e040-0983-4626-a34e-8a628aa136b8"
@@ -73,8 +75,8 @@ class TempDirs(unittest.TestCase):
         self.dir = d.name
         for name in ("state", "rt", "claude/sessions", "claude/projects/p"):
             os.makedirs(os.path.join(self.dir, name))
-        p = mock.patch.dict(os.environ, WSDASH_STATE_DIR=self.dir + "/state",
-                            WSDASH_RUNTIME_DIR=self.dir + "/rt", TMUX_TMPDIR=self.dir,
+        p = mock.patch.dict(os.environ, TWS_STATE_DIR=self.dir + "/state",
+                            TWS_RUNTIME_DIR=self.dir + "/rt", TMUX_TMPDIR=self.dir,
                             CLAUDE_CONFIG_DIR=self.dir + "/claude")
         p.start()
         self.addCleanup(p.stop)
@@ -356,7 +358,7 @@ class Config(unittest.TestCase):
 
 class Desktop(unittest.TestCase):
     def test_areas(self):
-        from wsdash import desktop
+        from tws import desktop
         self.assertEqual(desktop.halves((1920, 27, 1920, 1053)),
                          ((1920, 27, 420, 1053), (2340, 27, 1500, 1053)))
         self.assertEqual(desktop.halves((0, 0, 600, 400))[0], (0, 0, 300, 400))
@@ -366,7 +368,7 @@ class Desktop(unittest.TestCase):
         self.assertFalse(desktop.near((360, 27, 800, 600), area))
 
     def test_which_window(self):
-        from wsdash.desktop import choose
+        from tws.desktop import choose
         a, b = (1, 50, (0, 0, 500, 337), (500, 300)), (2, 50, (9, 9, 500, 337), (500, 300))
         other = (3, 60, (0, 0, 500, 337), (500, 300))
         place = {"terminator": 50, "xid": None, "position": [9, 9], "size": [500, 300]}
@@ -387,7 +389,7 @@ class Texts(unittest.TestCase):
     def test_everything_is_translated(self):
         """Every Chinese text goes through tr() or noop() and is in english.py."""
         used = set()
-        for path in glob.glob(ROOT + "/wsdash/**/*.py", recursive=True) + [ROOT + "/wsdash.py"]:
+        for path in glob.glob(ROOT + "/tws/**/*.py", recursive=True) + [ROOT + "/tws.py"]:
             if path.endswith(("english.py", "i18n.py")):
                 continue
             with open(path, encoding="utf-8") as f:
@@ -421,13 +423,13 @@ class Texts(unittest.TestCase):
         self.assertEqual(i18n.tr("not known {}", 3), "not known 3")
 
     def test_remote_message_survives_the_quotes(self):
-        from wsdash.providers.command import remote_shell
+        from tws.providers.command import remote_shell
         for language in i18n.LANGUAGES:
             i18n.set_language(language)
             # A computer without bash, as far as the script can tell
             line = "PATH=/nonexistent SHELL=/bin/true /bin/" + remote_shell(["x"])
             out = subprocess.run(["sh", "-c", line], capture_output=True, text=True).stdout
-            self.assertEqual(out.strip(), i18n.tr("wsdash: 遠端沒有 bash 或 base64，指令沒有執行"))
+            self.assertEqual(out.strip(), i18n.tr("tws: 遠端沒有 bash 或 base64，指令沒有執行"))
 
 
 class Settings(TempDirs):
@@ -450,6 +452,12 @@ class Settings(TempDirs):
             settings.load()
             self.assertEqual(settings.values, settings.DEFAULTS)
 
+    def test_first_language_is_that_of_the_system(self):
+        for env, want in (({"LANG": "zh_TW.UTF-8"}, "zh"), ({"LANG": "de_DE.UTF-8"}, "en"), ({}, "en"),
+                          ({"LANG": "zh_TW.UTF-8", "LC_ALL": "C"}, "en")):
+            with mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(settings.system_language(), want)
+
     def test_colors_can_be_read(self):
         def light(color):
             parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
@@ -462,6 +470,114 @@ class Settings(TempDirs):
             for key in ("saved", "text", "main", "dim", "accent", "info", "red"):
                 contrast = (light(colors[key]) + 0.05) / (light(colors["saved_bg"]) + 0.05)
                 self.assertGreater(contrast, 4.5, f"{name} {key} on the side of the save")
+
+
+class Install(unittest.TestCase):
+    """install.sh in a home of its own; systemctl and Terminator are fakes."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.home = d.name + "/a home"
+        self.bin = d.name + "/bin"
+        self.config = self.home + "/.config/terminator/config"
+        os.makedirs(self.bin)
+        os.makedirs(os.path.dirname(self.config))
+        for name in ("terminator", "systemctl"):
+            self.program(name, f'echo "$@" >> "{d.name}/{name}.log"')
+        self.calls = d.name + "/systemctl.log"
+        # No bus: the Terminator of whoever runs the tests must not notice
+        self.env = {"HOME": self.home, "PATH": self.bin + ":/usr/bin:/bin", "LANG": "C.UTF-8",
+                    "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent", "PYTHONDONTWRITEBYTECODE": "1"}
+        with open(self.config, "w") as f:
+            f.write("[global_config]\n  enabled_plugins = Mine, Other\n[profiles]\n  [[default]]\n    font = x\n")
+
+    def program(self, name, text):
+        with open(f"{self.bin}/{name}", "w") as f:
+            f.write("#!/bin/sh\n" + text + "\n")
+        os.chmod(f"{self.bin}/{name}", 0o755)
+
+    def run_it(self, *args, code=0, **env):
+        res = subprocess.run([ROOT + "/install.sh", *args], env={**self.env, **env}, text=True,
+                             capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+        self.assertEqual(res.returncode, code, res.stdout + res.stderr)
+        return res.stdout + res.stderr
+
+    def files(self):
+        """Path and content; a link counts as where it leads to."""
+        found = {}
+        for folder, _, names in os.walk(self.home):
+            for name in names:
+                path = os.path.join(folder, name)
+                with open(path) as f:
+                    found[os.path.relpath(path, self.home)] = os.readlink(path) if os.path.islink(path) else f.read()
+        return found
+
+    def plugins(self):
+        return ConfigObj(self.config)["global_config"]["enabled_plugins"]
+
+    def test_install_twice_then_remove(self):
+        before = set(self.files())
+        self.run_it("--autostart")
+        self.assertEqual(self.plugins(), ["Mine", "Other", "TerminatorWorkspace"])
+        once = self.files()
+        new = {p for p in set(once) - before if ".bak." not in p}
+        self.assertEqual(new, {
+            ".local/bin/tws", ".local/share/applications/io.github.icegod2.TerminatorWorkspace.desktop",
+            ".config/autostart/io.github.icegod2.TerminatorWorkspace.desktop",
+            ".config/terminator/plugins/terminator_workspace.py",
+            ".config/systemd/user/tws-autosave.service", ".config/systemd/user/tws-autosave.timer"})
+        self.run_it()
+        self.assertEqual(self.files(), once)
+        saves = self.home + "/.local/state/terminator-workspace"
+        os.makedirs(saves)
+        with open(saves + "/current.json", "w") as f:
+            f.write("{}")
+        self.assertIn(saves, self.run_it("--uninstall"))
+        left = self.files()
+        self.assertEqual({p for p in left if ".bak." not in p},
+                         before | {".local/state/terminator-workspace/current.json"})
+        self.assertEqual(self.plugins(), ["Mine", "Other"])
+        self.assertEqual(ConfigObj(self.config)["profiles"]["default"]["font"], "x")
+        with open(self.calls) as f:
+            self.assertIn("--user disable --now tws-autosave.timer", f.read())
+        self.run_it("--uninstall")  # nothing left to do
+        self.assertEqual(self.files(), left)
+
+    def test_nothing_is_changed_if_something_is_missing(self):
+        before = self.files()
+        lib = os.path.dirname(self.bin) + "/lib"
+        os.makedirs(lib)
+        with open(lib + "/configobj.py", "w") as f:
+            f.write("raise ImportError")
+        os.remove(self.bin + "/terminator")
+        # Nor may the one of this computer be found
+        for name in ("bash", "sh", "python3", "dirname", "readlink", "env", "cat"):
+            os.symlink(f"/usr/bin/{name}", f"{self.bin}/{name}")
+        out = self.run_it(code=1, PYTHONPATH=lib, PATH=self.bin)
+        self.assertIn("sudo apt install python3-configobj terminator\n", out)
+        self.assertEqual(self.files(), before)
+
+    def test_command_of_another_folder_is_kept(self):
+        os.makedirs(self.home + "/.local/bin")
+        os.symlink("/usr/bin/true", self.home + "/.local/bin/tws")
+        self.run_it("--uninstall")
+        self.assertEqual(os.readlink(self.home + "/.local/bin/tws"), "/usr/bin/true")
+
+    def test_without_user_services(self):
+        self.program("systemctl", "exit 1")
+        self.assertIn("no systemd user services", self.run_it())
+        self.assertFalse(os.path.exists(self.home + "/.config/systemd"))
+        self.assertTrue(os.path.islink(self.home + "/.local/bin/tws"))
+        self.run_it("--uninstall")
+
+    def test_language(self):
+        self.assertIn("Usage:", self.run_it("--help"))
+        self.assertIn("用法：", self.run_it("--help", LANG="zh_TW.UTF-8"))
+        os.makedirs(self.home + "/.local/state/terminator-workspace")
+        with open(self.home + "/.local/state/terminator-workspace/settings.json", "w") as f:
+            f.write('{"language": "zh"}')
+        self.assertIn("用法：", self.run_it("--help"))
 
 
 class Splits(unittest.TestCase):
@@ -644,7 +760,7 @@ class Capture(TempDirs):
                       mock.patch.object(procs, "terminators", lambda _p: [self.pid]),
                       mock.patch.object(procs, "cwd", lambda pid: f"/cwd{pid}"),
                       mock.patch.object(procs, "cmdline", lambda pid: [self.procs[pid]["comm"]]),
-                      mock.patch("wsdash.providers.tmux.run", lambda cmd, *a: rows[cmd])):
+                      mock.patch("tws.providers.tmux.run", lambda cmd, *a: rows[cmd])):
             patch.start()
             self.addCleanup(patch.stop)
 

@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Workspace Dashboard: see, edit, save and restore Terminator workspaces."""
+"""Terminator Workspace: switch between, save and restore Terminator workspaces."""
 import argparse
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from wsdash import __version__, settings  # noqa: E402
-from wsdash.i18n import tr  # noqa: E402
+from tws import __version__, settings  # noqa: E402
+from tws.i18n import tr  # noqa: E402
 
 
 def main():
     settings.load()
-    parser = argparse.ArgumentParser(prog="wsdash", description=tr("Terminator 工作區儀表板"))
-    parser.add_argument("--version", action="version", version=f"wsdash {__version__}")
+    parser = argparse.ArgumentParser(prog="tws", description=tr("Terminator 工作區儀表板"))
+    parser.add_argument("--version", action="version", version=f"tws {__version__}")
     sub = parser.add_subparsers(dest="cmd")
     sub.add_parser("gui", help=tr("開啟 dashboard（預設）"))
     s = sub.add_parser("save", help=tr("儲存目前所有 Terminator 視窗"))
@@ -30,17 +30,17 @@ def main():
     args = parser.parse_args()
 
     if args.cmd in (None, "gui"):
-        from wsdash.ui import run
+        from tws.ui import run
         return run()
 
-    from wsdash import autosave
-    from wsdash.store import Conflict, Invalid, Store, outline
+    from tws import autosave
+    from tws.store import Conflict, Invalid, Store, outline
     store = Store()
     if args.cmd == "autosave":
         print(tr(autosave.run_and_record(store)[1]))
         return 0
     if args.cmd == "save":
-        from wsdash.capture import save
+        from tws.capture import save
         try:
             ok, problems, warnings = save(store, args.partial, args.name)
         except (Conflict, Invalid, OSError) as e:
@@ -63,12 +63,12 @@ def main():
                 raise Invalid(tr("沒有叫「{}」的手動存檔", args.name))
             state, _ = store.load(key=key)
             if autosave.offer(store):
-                print(tr("提示：有重開機前的自動儲存，可用 wsdash restore --auto 還原\n"), file=sys.stderr)
+                print(tr("提示：有重開機前的自動儲存，可用 tws restore --auto 還原\n"), file=sys.stderr)
     except Invalid as e:
         print(tr("錯誤：{}", e), file=sys.stderr)
         return 1
     if not state:
-        print(tr("還沒有自動儲存") if args.auto else tr("還沒有存檔，請先執行 wsdash save"), file=sys.stderr)
+        print(tr("還沒有自動儲存") if args.auto else tr("還沒有存檔，請先執行 tws save"), file=sys.stderr)
         return 1
     if args.cmd == "list":
         if not args.auto:
@@ -83,8 +83,8 @@ def main():
             print(tr("自動儲存 {}：{}", when, tr(str(meta.get("last_result")))))
         return 0
 
-    from wsdash import procs, restore
-    from wsdash.providers import Context
+    from tws import procs, restore
+    from tws.providers import Context
     bad = [n for n in args.windows if not 1 <= n <= len(state["windows"])]
     if bad:
         print(tr("錯誤：沒有視窗 {}（共 {} 個）", bad[0], len(state["windows"])), file=sys.stderr)

@@ -5,7 +5,14 @@ import os
 from . import i18n, theme
 from .store import private_dir, state_dir, write_private
 
-DEFAULTS = {"language": "zh", "theme": "nord"}
+
+def system_language():
+    """The language of the desktop, as far as there is a translation."""
+    chosen = next(filter(None, map(os.environ.get, ("LC_ALL", "LC_MESSAGES", "LANG"))), "")
+    return "zh" if chosen.startswith("zh") else "en"
+
+
+DEFAULTS = {"language": system_language(), "theme": "nord"}
 ALLOWED = {"language": i18n.LANGUAGES, "theme": theme.THEMES}
 values = dict(DEFAULTS)
 

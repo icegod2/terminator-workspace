@@ -45,7 +45,7 @@ def remote_shell(lines):
     """For any login shell at the other end. Base64 needs no quoting there."""
     data = base64.b64encode(startup(lines, REMOTE).encode()).decode()
     run = shlex.quote(f"exec bash --rcfile <(echo {data} | base64 -d) -i")
-    sorry = shlex.quote(tr("wsdash: 遠端沒有 bash 或 base64，指令沒有執行"))
+    sorry = shlex.quote(tr("tws: 遠端沒有 bash 或 base64，指令沒有執行"))
     return "sh -c " + shlex.quote(
         "if command -v bash >/dev/null && command -v base64 >/dev/null; then "
         f"exec bash -c {run}; fi; echo {sorry}; exec \"${{SHELL:-sh}}\"")

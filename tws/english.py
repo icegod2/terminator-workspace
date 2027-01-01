@@ -59,8 +59,8 @@ ENGLISH = {
     "Claude 對話檔不存在，只開啟 shell": "The Claude conversation is missing; opens only a shell",
     "✗ 第 {} 個指令失敗，後面的沒有執行：": "✗ Command {} failed; these did not run:",
     "✗ 第 {} 個指令失敗": "✗ Command {} failed",
-    "wsdash: 遠端沒有 bash 或 base64，指令沒有執行":
-        "wsdash: no bash or base64 on the remote side; the commands did not run",
+    "tws: 遠端沒有 bash 或 base64，指令沒有執行":
+        "tws: no bash or base64 on the remote side; the commands did not run",
     "自訂指令": "Custom commands",
     "SSH 主機": "SSH host",
     "留空表示在本機執行，例如 user@server 或 ssh://user@server:2222":
@@ -347,7 +347,7 @@ ENGLISH = {
     "配色": "Colors",
     "關於": "About",
     "版本 {}": "Version {}",
-    "檢視、編輯、儲存與還原 Terminator 工作區": "See, edit, save and restore Terminator workspaces",
+    "快速切換、儲存與還原 Terminator 工作區": "Switch between, save and restore Terminator workspaces",
     "設定沒有存下來：{}": "The settings were not stored: {}",
 
     # Command line
@@ -369,11 +369,11 @@ ENGLISH = {
     "沒有儲存。": "Not saved.",
     "確定要略過讀不到的視窗，可加上 --partial": "To skip the windows that cannot be read, add --partial",
     "沒有叫「{}」的手動存檔": "There is no manual save called “{}”",
-    "提示：有重開機前的自動儲存，可用 wsdash restore --auto 還原\n":
-        "Hint: there is an autosave from before the reboot; restore it with wsdash restore --auto\n",
+    "提示：有重開機前的自動儲存，可用 tws restore --auto 還原\n":
+        "Hint: there is an autosave from before the reboot; restore it with tws restore --auto\n",
     "錯誤：{}": "Error: {}",
     "還沒有自動儲存": "There is no autosave yet",
-    "還沒有存檔，請先執行 wsdash save": "There is no save yet; run wsdash save first",
+    "還沒有存檔，請先執行 tws save": "There is no save yet; run tws save first",
     "手動存檔：": "Manual saves: ",
     "儲存時間 {}": "Saved {}",
     "自動儲存 {}：{}": "Autosave {}: {}",

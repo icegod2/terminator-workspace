@@ -14,8 +14,8 @@ from .i18n import tr
 from .providers import BY_KEY
 from .store import describe, private_dir, state_dir, tab_label, terminals, window_label, write_private
 
-LAYOUT = "workspace-dashboard"
-PLUGIN = "WorkspaceDashboard"
+LAYOUT = "terminator-workspace"
+PLUGIN = "TerminatorWorkspace"
 
 
 def config_dir():
