@@ -1,6 +1,8 @@
 import json
 import os
+import pty
 import re
+import select
 import shlex
 import socket
 import subprocess
@@ -16,6 +18,7 @@ from configobj import ConfigObj
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from wsdash import autosave, capture, procs, restore, store as S  # noqa: E402
+from wsdash.providers import BY_KEY  # noqa: E402
 
 A = "b049e040-0983-4626-a34e-8a628aa136b8"
 B = "c049e040-0983-4626-a34e-8a628aa136b8"
@@ -283,8 +286,119 @@ class Config(unittest.TestCase):
             _, files = self.build(state(window(term("/tmp/a'b c", **programs))))
             for text in files.values():
                 self.assertEqual(subprocess.run(["bash", "-n"], input=text, text=True).returncode, 0)
-        run = restore.run_lines({}, "command", line)
-        self.assertEqual(shlex.split(run), ["bash", "-ic", line])
+        self.assertEqual(shlex.split(restore.run_line("/a b", line)), ["cd", "--", "/a b", "&&", "bash", "-ic", line])
+
+
+class Commands(TempDirs):
+    """Runs the generated scripts on a terminal of their own."""
+    command = BY_KEY["command"]
+
+    def play(self, data, typed="exit\n", ssh=None):
+        home = os.path.join(self.dir, "home")
+        os.makedirs(home + "/bin", exist_ok=True)
+        with open(home + "/.bashrc", "w") as f:
+            f.write("PS1='READY> '\nalias hi='echo aliased'\n")
+        if ssh:
+            with open(home + "/bin/ssh", "w") as f:
+                f.write(ssh)
+            os.chmod(home + "/bin/ssh", 0o755)
+        (s,) = steps(S.validate(state(window(term(self.dir, command=data)))), Ctx())
+        script = os.path.join(self.dir, "1.sh")
+        with open(script, "w") as f:
+            f.write(restore.scripts(s, script)[script])
+        pid, fd = pty.fork()
+        if not pid:
+            env = dict(os.environ, HOME=home, PATH=home + "/bin:" + os.environ["PATH"], SHELL="/bin/bash",
+                       TERM="dumb")
+            os.execvpe("bash", ["bash", script], env)
+        out, end = b"", time.time() + 10
+        typed = [typed] if isinstance(typed, str) else list(typed)
+        while time.time() < end:
+            if select.select([fd], [], [], 0.1)[0]:
+                try:
+                    part = os.read(fd, 65536)
+                except OSError:
+                    break
+                out += part
+            wait = typed and (typed[0] if isinstance(typed[0], tuple) else ("READY> ", typed[0]))
+            if wait and wait[0].encode() in out:
+                out = out.replace(wait[0].encode(), b"<seen>")
+                time.sleep(0.2)
+                os.write(fd, wait[1].encode())
+                typed.pop(0)
+        else:
+            os.kill(pid, 9)
+            self.fail("did not end: " + out.decode())
+        os.waitpid(pid, 0)
+        os.close(fd)
+        self.assertFalse(typed)
+        return out.decode()
+
+    def test_lines_share_one_shell(self):
+        out = self.play({"lines": ["mkdir 'a b'; cd 'a b'", " ", "export X='it'\\''s 中文'", "hi",
+                                   'echo "[$X] ${PWD##*/}"']}, ["echo now $X ${PWD##*/}\n", "exit\n"])
+        self.assertIn("\naliased", out)
+        self.assertIn("[it's 中文] a b", out)
+        self.assertIn("\nnow it's 中文 a b", out)
+
+    def test_failure_stops(self):
+        for bad in ("cd /nowhere", "if then"):
+            out = self.play({"lines": ["echo one", bad, "touch never"]})
+            self.assertIn("第 2 個指令失敗", out)
+            self.assertFalse(os.path.exists(self.dir + "/never"))
+
+    def test_interrupt_leads_to_the_prompt(self):
+        self.play({"lines": ["echo STARTED; sleep 60", "touch never"]}, [("\nSTARTED", "\3"), "exit\n"])
+        self.assertFalse(os.path.exists(self.dir + "/never"))
+
+    def test_ssh(self):
+        # Like sshd: hands the command to the login shell, as one string
+        for shell in ("bash", "dash"):
+            fake = ('#!/bin/bash\nprintf "%s\\n" "$1" "$2" "$3" "$#" > ~/args\n'
+                    f"FAR=1 {shell} -c \"${{@: -1}}\"\n")
+            os.makedirs(self.dir + "/home", exist_ok=True)
+            with open(self.dir + "/home/.profile", "w") as f:
+                f.write(". ~/.bashrc; PS1='THERE> '\n")
+            out = self.play({"host": "me@far", "lines": ["cd /usr", """echo "it's 中文 $FAR $PWD" # x"""]},
+                            [("THERE> ", "pwd; exit\n"), "echo back $FAR.; exit\n"], ssh=fake)
+            self.assertIn("it's 中文 1 /usr", out)
+            self.assertIn("\nback .", out)
+            with open(self.dir + "/home/args") as f:
+                self.assertEqual(f.read().split("\n")[:4], ["-t", "--", "me@far", "4"])
+        self.play({"host": "far"}, ssh='#!/bin/bash\necho "$@" > ~/args\nexit 255\n')
+        with open(self.dir + "/home/args") as f:
+            self.assertEqual(f.read(), "-- far\n")
+
+    def test_validate(self):
+        ok = lambda **d: self.assertIsNone(self.command.validate(d), d)
+        bad = lambda **d: self.assertTrue(self.command.validate(d), d)
+        for host in ("far", "me@far.example.com", "ssh://me@far:2222", "10.0.0.1", "fe80::1", "ssh://[::1]:22"):
+            ok(host=host)
+        for host in ("-oProxyCommand=x", "a b", "me@-far", "far;x", "$(x)", "far:22", "far\n", "ssh://-x", "@far"):
+            bad(host=host, lines=["ls"])
+        ok(line="make")
+        ok(lines=["", "make"])
+        for data in ({}, {"lines": [" "]}, {"lines": "ls"}, {"lines": [1]}, {"lines": ["a\nb"]}, {"host": 1}):
+            bad(**data)
+
+    def test_running_ssh_is_recognised(self):
+        for argv, want in (("ssh far", "far"), ("/usr/bin/ssh -p 22 -l me far", "ssh://me@far:22"),
+                           ("ssh -p22 me@far", "ssh://me@far:22")):
+            self.assertEqual(self.command.from_argv(argv.split()), {"host": want, "lines": []})
+        for argv in ("ssh far ls", "ssh -L 1:b:2 far", "ssh", "ssh -p", "vim far", "ssh -l me you@far"):
+            self.assertEqual(self.command.from_argv(argv.split()), {"lines": [argv]})
+
+    def test_shown_in_full(self):
+        a, b = ({"host": "far", "lines": ["one", x]} for x in ("two", "three"))
+        self.assertTrue(S.diff(state(window(term(command=a))), state(window(term(command=b)))))
+        (s,) = steps(state(window(term(command=a))), Ctx())
+        self.assertEqual(restore.action(s), "執行 ssh far，在遠端依序執行\n  1. one\n  2. two")
+
+    def test_several_are_carried_over(self):
+        data = {"host": "far", "lines": ["one", "two"]}
+        new = state(window(term()))
+        self.assertEqual(S.carry_over(state(window(term(command=data))), new), [])
+        self.assertEqual(new["windows"][0]["tabs"][0]["layout"]["programs"], {"command": data})
 
 
 class Capture(TempDirs):

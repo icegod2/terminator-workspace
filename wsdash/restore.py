@@ -22,14 +22,10 @@ def config_dir():
                         "terminator")
 
 
-def run_lines(data, program, line):
-    """Shell lines that run a program the way the user would at the prompt."""
-    lines = []
-    if program == "claude":
-        lines.append(f"cd -- {shlex.quote(data['cwd'])} &&")
+def run_line(cwd, line):
+    """Shell line that runs a program the way the user would at the prompt."""
     # Interactive, so that aliases and PATH additions from .bashrc apply
-    lines.append(f"bash -ic {shlex.quote(line)}")
-    return " ".join(lines)
+    return f"cd -- {shlex.quote(cwd)} && bash -ic {shlex.quote(line)}"
 
 
 def plan(state, ctx, selected=None):
@@ -58,7 +54,11 @@ def plan(state, ctx, selected=None):
                 planned_claude.add(data["session_id"])
             if note:
                 notes.append(note)
-            return (run_lines(data, key, line), line) if line else (None, None)
+            if not line:
+                return None, None
+            if key == "command":  # brings its own shell
+                return line, BY_KEY[key].show(data)
+            return run_line(data["cwd"], line), line
         return None, None
 
     def tmux_windows(term, step):
@@ -117,18 +117,21 @@ def plan(state, ctx, selected=None):
 
 def action(step):
     """What a step will do, in words; several lines for a larger tmux session."""
+    def runs(show, indent="  "):
+        return "執行 " + show.replace("\n", "\n" + indent)
+
     if not step["tmux"]:
-        return f"執行 {step['show']}" if step["show"] else "開啟 shell"
+        return runs(step["show"]) if step["show"] else "開啟 shell"
     if step["attach"]:
         return f"接回 tmux「{step['tmux']}」"
     panes = [(w, n, p) for w in step["windows"] for n, p in enumerate(w["panes"])]
     text = f"重建 tmux「{step['tmux']}」"
     if len(panes) == 1:
         show = panes[0][2]["show"]
-        return text + (f"並執行 {show}" if show else "")
+        return text + (f"並{runs(show)}" if show else "")
     lines = [f"{text}：{len(step['windows'])} 個 window、{len(panes)} 個窗格"]
     for w, n, p in panes:
-        lines.append(f"  {w['index']}.{n} {p['cwd']}：" + (f"執行 {p['show']}" if p["show"] else "shell"))
+        lines.append(f"  {w['index']}.{n} {p['cwd']}：" + (runs(p["show"], "      ") if p["show"] else "shell"))
     return "\n".join(lines)
 
 

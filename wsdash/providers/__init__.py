@@ -13,10 +13,15 @@ class Status:
 
 
 class Field:
-    """One editable value. `choices(ctx)` may offer (value dict, label) pairs."""
+    """One editable value, or a list of them if `many`. `choices(ctx)` may
+    offer (value dict, label) pairs."""
 
-    def __init__(self, key, label, hint="", choices=None):
+    def __init__(self, key, label, hint="", choices=None, many=False):
         self.key, self.label, self.hint, self.choices = key, label, hint, choices
+        self.many = many
+
+    def empty(self):
+        return [""] if self.many else ""
 
 
 class Provider:
@@ -48,6 +53,10 @@ class Provider:
     def status(self, data, ctx):
         """Status of a saved entry, compared with what runs now, or None."""
         return None
+
+    def modern(self, data):
+        """A copy of an entry in the form this version writes."""
+        return dict(data)
 
     def validate(self, data):
         """Error message if the entry must not be used, else None."""

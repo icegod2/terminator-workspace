@@ -204,7 +204,7 @@ def carry_over(old, new):
     for i, (w, t, _, term) in enumerate(olds):
         if "command" in term["programs"] and (i, "command") not in carried:
             remarks.append(f"{window_label(w)} / {tab_label(t)} 的自訂指令沒有帶入新存檔："
-                           f"{term['programs']['command'].get('line')}")
+                           f"{BY_KEY['command'].describe(term['programs']['command'])}")
     return remarks
 
 

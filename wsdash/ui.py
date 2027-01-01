@@ -107,7 +107,8 @@ class Pane(Gtk.Button):
                                "error" if missing else "path",
                                ellipsize=Pango.EllipsizeMode.MIDDLE))
         self.set_tooltip_text("\n".join(
-            [f"{k}: " + ", ".join(v for v in d.values() if isinstance(v, str))
+            [f"{k}: " + (BY_KEY[k].describe(d) if k == "command" else
+                         ", ".join(v for v in d.values() if isinstance(v, str)))
              for k, d in S.all_programs(term) if isinstance(d, dict)] + [term["cwd"]]))
         self.show_all()
 
@@ -459,6 +460,7 @@ class Editor(Gtk.Box):
     def __init__(self, window):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, border_width=10)
         self.window = window
+        self.focus_line = None  # (field, number) to go to once drawn again
         self.show_target(None)
 
     def show_target(self, target):
@@ -493,12 +495,14 @@ class Editor(Gtk.Box):
         elif term.get("foreground"):
             line = shlex.join(term["foreground"])
             button = Gtk.Button(label=f"使用儲存時執行的程式：{line[:80]}", halign=Gtk.Align.START)
-            button.connect("clicked", lambda *_: self.set_program("command", {"line": line}))
+            button.connect("clicked", lambda *_: self.set_program(
+                "command", BY_KEY["command"].from_argv(term["foreground"])))
             self.attach("", button)
         self.error = label("", "error", wrap=True)
         self.add(self.grid)
         self.add(self.error)
         self.show_all()
+        self.focus_line = None
         self.check()
 
     def attach(self, text, *widgets):
@@ -529,10 +533,16 @@ class Editor(Gtk.Box):
                 if optional and not value:
                     programs.pop(key, None)
                 else:
-                    programs.setdefault(key, kept)[field.key] = value
+                    data = programs.setdefault(key, kept)
+                    new = provider.modern(dict(provider.modern(data), **{field.key: value}))
+                    data.clear()
+                    data.update(new)
             return put
 
         for field in provider.fields:
+            if field.many:
+                self.many(field, provider.modern(programs.get(key, {})).get(field.key), setter(field))
+                continue
             extra = []
             if field.choices:
                 button = Gtk.Button(label="選擇…")
@@ -546,6 +556,55 @@ class Editor(Gtk.Box):
                     Gdk.SELECTION_CLIPBOARD).set_text(e.get_text(), -1))
                 self.grid.attach(copy_button, 3, self.row - 1, 1, 1)
 
+    def many(self, field, values, put):
+        """One row per value; they can be added, removed and moved."""
+        values = list(values or [""])
+
+        def redraw(focus):
+            put(list(values))
+            self.window.edited()
+            self.focus_line = (field.key, focus)
+            # Not now: this runs inside a signal of a widget being replaced
+            target = self.target
+            GLib.idle_add(lambda: self.target is target and self.show_target(target) and False)
+
+        def insert(i):
+            values.insert(i, "")
+            redraw(i)
+
+        def remove(i):
+            del values[i]
+            redraw(max(i - 1, 0))
+
+        def move(i, to):
+            values.insert(to, values.pop(i))
+            redraw(to)
+
+        def button(icon, tip, on, handler, *args):
+            b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+            b.set_tooltip_text(tip)
+            b.set_sensitive(on)
+            b.connect("clicked", lambda _b: handler(*args))
+            return b
+
+        for i, value in enumerate(values):
+            def setter(text, i=i):
+                values[i] = text
+                put(list(values))
+            tools = box(False, 0)
+            last = len(values) - 1
+            for b in (button("go-up-symbolic", "往前移", i > 0, move, i, i - 1),
+                      button("go-down-symbolic", "往後移", i < last, move, i, i + 1),
+                      button("window-close-symbolic", "刪除這個指令", last > 0, remove, i)):
+                tools.add(b)
+            entry = self.entry(f"{field.label} {i + 1}", value, setter, field.hint, tools)
+            entry.connect("activate", lambda _e, i=i: insert(i + 1))
+            if self.focus_line == (field.key, i):
+                GLib.idle_add(lambda e=entry: e.get_realized() and e.grab_focus() and False)
+        add = Gtk.Button(label=f"＋ 新增{field.label}", halign=Gtk.Align.START)
+        add.connect("clicked", lambda _b: insert(len(values)))
+        self.attach("", add)
+
     def on_choose(self, _button, provider, field):
         ctx = self.window.ctx
         if not ctx:
@@ -556,7 +615,7 @@ class Editor(Gtk.Box):
 
     def on_program(self, combo, main):
         key = combo.get_active_id()
-        self.set_program(key, {f.key: "" for f in BY_KEY[key].fields} if key else None, main)
+        self.set_program(key, {f.key: f.empty() for f in BY_KEY[key].fields} if key else None, main)
 
     def set_program(self, key, data, replace=None):
         programs = self.term["programs"]
@@ -776,6 +835,7 @@ class Dashboard(Gtk.ApplicationWindow):
         # Only there while a pane is selected
         self.editor_area = scrolled(self.editor, no_show_all=True)
         rows.pack2(self.editor_area, False, False)
+        self.editor.set_focus_vadjustment(self.editor_area.get_vadjustment())
         self.stats, self.shown_stats = box(False, 8), None
         self.stats.get_style_context().add_class("stats")
         outer = box(spacing=0)
