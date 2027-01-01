@@ -1,0 +1,470 @@
+"""Uses the dashboard the way a person does, on a screen of its own.
+
+Everything is made up: neither the user's save nor running windows are used.
+"""
+import copy
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.dirname(HERE), HERE]
+from screen import Loop, Screen  # noqa: E402
+from test_wsdash import A, B, Ctx, claude, split, state, term, window  # noqa: E402
+
+screen = loop = ui = Gtk = app = None
+
+
+def setUpModule():
+    global screen, loop, ui, Gtk, app
+    screen = Screen.open()
+    if not screen:
+        raise unittest.SkipTest("介面測試需要 Xvfb 或 Xephyr，以及 libxtst6")
+    unittest.addModuleCleanup(screen.close)
+    env = mock.patch.dict(os.environ, DISPLAY=screen.name, GDK_BACKEND="x11", GTK_IM_MODULE="gtk-im-context-simple",
+                          NO_AT_BRIDGE="1")
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    from wsdash import ui as module
+    ui, Gtk = module, module.Gtk
+    Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
+    loop = Loop()
+    unittest.addModuleCleanup(loop.stop)
+    # Only one per process can be registered; every test gets its own window
+    with mock.patch.dict(os.environ, WSDASH_STATE_DIR="/nonexistent"):
+        app = ui.App()
+    loop.call(lambda: app.register(None))
+
+
+def tmux(name):
+    return {"tmux": {"session": name}}
+
+
+class Dashboard(unittest.TestCase):
+    """Three saved windows; two other ones are running."""
+
+    saved = state(
+        window(split(term(claude=claude()), term(), "VPaned"), name="one"),
+        window(term(**tmux("s1")), term(), term(), name="two", tabs=["t1", "t2", "t3"]),
+        window(term(), name="three", tabs=["only"]))
+    running = [window(term(**tmux("new")), term(claude=claude(B)), name="live", tabs=["l1", "l2"]),
+               window(split(term(claude=claude()), term(), "VPaned"))]
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = os.path.join(folder.name, "state", "current.json")
+        self.live, self.partial = copy.deepcopy(self.running), set()
+        self.ctx = Ctx(sessions=["new", "s1"], live=[
+            {"session_id": B, "status": "busy", "name": "B", "cwd": "/tmp", "pid": 1, "tty": None}])
+
+        def capture():
+            return {"windows": copy.deepcopy(self.live), "keys": list(range(len(self.live))),
+                    "partial": set(self.partial), "problems": [], "warnings": [], "ctx": self.ctx}
+        for patch in (mock.patch.dict(os.environ, WSDASH_STATE_DIR=os.path.dirname(self.path),
+                                      WSDASH_RUNTIME_DIR=folder.name, CLAUDE_CONFIG_DIR=folder.name,
+                                      TMUX_TMPDIR=folder.name),
+                      mock.patch.object(ui.capture, "capture", capture),
+                      mock.patch.object(ui, "Context", lambda _procs: self.ctx),
+                      mock.patch.object(ui, "INTERVAL", 0.15)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        if self.saved:
+            ui.S.Store().write(copy.deepcopy(self.saved), None, "x")
+        screen.move((1, 899))
+        self.window = loop.call(self.start)
+        self.addCleanup(loop.call, self.end)
+        self.addCleanup(self.until, lambda: not self.window.busy, "work in the background ends")
+        self.left, self.right = self.window.saved_view, self.window.live_view
+        self.until(lambda: len(self.right.cards) == len(self.live), "running windows are shown")
+
+    def start(self):
+        app.activate()
+        return app.get_active_window()
+
+    def end(self):
+        self.window.stop.set()
+        for w in Gtk.Window.list_toplevels():
+            if isinstance(w, Gtk.Dialog):
+                w.response(Gtk.ResponseType.CANCEL)
+        self.window.destroy()
+
+    # --- looking
+
+    def until(self, condition, what, seconds=5):
+        end = time.time() + seconds
+        while not loop.call(condition):
+            if time.time() > end:
+                self.fail(f"waited in vain: {what}")
+            time.sleep(0.02)
+
+    def becomes(self, want, look):
+        end = time.time() + 5
+        while (got := loop.call(look)) != want and time.time() < end:
+            time.sleep(0.02)
+        self.assertEqual(got, want, "message shown: " + loop.call(self.window.info_label.get_text))
+
+    def stays(self, look, seconds=0.5):
+        before = loop.call(look)
+        time.sleep(seconds)
+        self.assertEqual(loop.call(look), before)
+        return before
+
+    def outline(self, windows=None):
+        windows = self.window.state["windows"] if windows is None else windows
+        return [(w.get("name"), [t.get("name") for t in w["tabs"]]) for w in windows]
+
+    def disk(self):
+        with open(self.path, encoding="utf-8") as f:
+            return json.load(f)["windows"]
+
+    def dialog(self, kind, what="a dialog opens"):
+        def find():
+            return next((w for w in Gtk.Window.list_toplevels()
+                         if isinstance(w, kind) and w.get_mapped()), None)
+        self.until(find, what)
+        return loop.call(find)
+
+    def closed(self, dialog):
+        self.until(lambda: dialog not in Gtk.Window.list_toplevels() or not dialog.get_mapped(),
+                   "the dialog closes")
+
+    def widget(self, parent, **wanted):
+        """The widget below parent with these properties, such as label="…"."""
+        def walk(w):
+            yield w
+            if isinstance(w, Gtk.Container):
+                for c in w.get_children():
+                    yield from walk(c)
+            if isinstance(w, Gtk.Notebook) and w.get_action_widget(Gtk.PackType.END):
+                yield w.get_action_widget(Gtk.PackType.END)
+
+        def fits(w):
+            return w.get_mapped() and all(
+                w.find_property(k.replace("_", "-")) and w.get_property(k.replace("_", "-")) == v
+                for k, v in wanted.items())
+        find = lambda: next((w for w in walk(parent) if fits(w)), None)
+        self.until(find, f"there is {wanted}")
+        return loop.call(find)
+
+    # --- doing
+
+    def place(self, widget, dx=None, dy=None):
+        """Where a point of a widget is on the screen; its middle if not said."""
+        def find():
+            top = widget.get_toplevel()
+            x, y = widget.translate_coordinates(top, 0, 0)
+            _, ox, oy = top.get_window().get_origin()
+            return (ox + x + (widget.get_allocated_width() / 2 if dx is None else dx),
+                    oy + y + (widget.get_allocated_height() / 2 if dy is None else dy))
+        self.until(widget.get_mapped, "the widget is on the screen")
+        # Changes of the layout are carried out a little later
+        last = None
+        while (now := loop.call(find)) != last:
+            last = now
+            time.sleep(0.05)
+        return now
+
+    def click(self, widget, times=1, **at):
+        screen.click(self.place(widget, **at), times)
+
+    def press(self, text, parent=None):
+        self.click(self.widget(parent or self.window, label=text))
+
+    def tip(self, text, parent=None):
+        return self.widget(parent or self.window, tooltip_text=text)
+
+    def fold(self, number, view=None):
+        return loop.call(lambda: (view or self.left).card(number).get_children()[0].get_children()[0])
+
+    def tab(self, number, tab, view=None):
+        def find():
+            notebook = (view or self.left).notebooks[number]
+            return notebook.get_tab_label(notebook.get_nth_page(tab))
+        return loop.call(find)
+
+    def drag(self, widget, end, **at):
+        screen.carry(self.place(widget, **at), end)
+        time.sleep(0.1)
+        screen.button(False)
+
+    def empty_place(self):
+        """On the left, but not on a window, however far it is scrolled."""
+        return self.place(self.widget(self.window, label="手動存檔（可編輯）"))
+
+
+class Editing(Dashboard):
+    def test_click_selects_and_double_click_opens_the_settings(self):
+        pane = self.left.panes[1]
+        self.click(pane)
+        self.becomes(1, lambda: self.left.selected)
+        time.sleep(0.5)  # or this would be the second half of a double click
+        self.click(pane, 2)
+        dialog = self.dialog(ui.SettingsDialog)
+        self.assertEqual(loop.call(dialog.combo.get_active), 1)
+        directory = self.widget(dialog, text="/tmp")
+        self.click(directory, 3)
+        screen.key("slash")
+        screen.type("usr")
+        self.press("儲存", dialog)
+        self.closed(dialog)
+        self.assertEqual(self.disk()[0]["tabs"][0]["layout"]["children"][1]["cwd"], "/usr")
+        self.becomes(False, lambda: self.window.dirty)
+
+    def test_double_click_on_a_tab_then_name_and_enter(self):
+        self.click(self.tab(1, 1), 2, dx=8)
+        dialog = self.dialog(ui.SettingsDialog)
+        self.until(lambda: dialog.get_focus() is dialog.editor.names[id(dialog.targets[0][1])], "the name has the focus")
+        screen.type("renamed")
+        screen.key("Return")
+        self.closed(dialog)
+        self.assertEqual(self.outline(self.disk())[1], ("two", ["t1", "renamed", "t3"]))
+
+    def test_escape_asks_before_edits_are_lost(self):
+        self.click(self.tab(1, 1), 2, dx=8)
+        dialog = self.dialog(ui.SettingsDialog)
+        screen.type("x")
+        self.until(lambda: dialog.changed, "typing arrives")
+        screen.key("Escape")
+        question = self.dialog(Gtk.MessageDialog)
+        self.press("取消", question)
+        self.closed(question)
+        self.assertTrue(loop.call(dialog.get_mapped))
+        self.press("取消", dialog)
+        self.closed(dialog)
+        self.assertEqual(self.outline(self.disk())[1][1], ["t1", "t2", "t3"])
+        self.assertFalse(loop.call(lambda: self.window.dirty))
+
+    def test_several_commands(self):
+        self.click(self.left.panes[1], 2)
+        dialog = self.dialog(ui.SettingsDialog)
+        loop.call(lambda: self.find_program(dialog).set_active_id("command"))
+        self.until(lambda: not dialog.save.get_sensitive(), "nothing to save without a command")
+        lines = lambda: dialog.targets[1][3]["programs"]["command"]["lines"]
+        self.becomes([""], lines)
+        self.click(self.widget(dialog, placeholder_text="例如 npm run dev；不會自己結束的指令請放最後"))
+        for text in ("one", "two", "three"):
+            screen.type(text)
+            time.sleep(0.1)
+            screen.key("Return")
+            time.sleep(0.2)
+        self.becomes(["one", "two", "three", ""], lines)
+
+        def tool(row, number):
+            name = self.widget(dialog, label=f"指令 {row}")
+            at = loop.call(lambda: dialog.editor.grid.child_get_property(name, "top-attach"))
+            return loop.call(lambda: dialog.editor.grid.get_child_at(2, at).get_children()[number])
+        self.click(tool(3, 0))  # up
+        self.becomes(["one", "three", "two", ""], lines)
+        self.click(tool(1, 1))  # down
+        self.becomes(["three", "one", "two", ""], lines)
+        self.click(tool(2, 2))  # delete
+        self.becomes(["three", "two", ""], lines)
+        self.press("儲存", dialog)
+        self.closed(dialog)
+        saved = self.disk()[0]["tabs"][0]["layout"]["children"][1]["programs"]
+        self.assertEqual(saved, {"command": {"lines": ["three", "two", ""]}})
+
+    def find_program(self, dialog):
+        grid = dialog.editor.grid
+        return next(w for w in grid.get_children() if isinstance(w, Gtk.ComboBoxText))
+
+    def test_rename_a_window_in_place(self):
+        name = lambda: self.window.state["windows"][1]["name"]
+        self.click(self.left.titles[1], 2)
+        screen.type("abc")
+        self.becomes("abc", name)
+        screen.key("Escape")
+        self.becomes("two", name)
+        self.click(self.tip("修改視窗名稱", self.left.card(1)))
+        screen.type("new name")
+        self.becomes("new name", name)
+        time.sleep(0.5)  # updates of the running side must not end it
+        screen.type("r")
+        screen.key("Return")
+        self.becomes("new namer", name)
+        self.assertEqual(self.disk()[1]["name"], "two")
+        self.press("套用編輯")
+        self.until(lambda: self.disk()[1]["name"] == "new namer", "it is written")
+
+
+class Windows(Dashboard):
+    def folded(self):
+        return [not n.get_visible() for n in self.left.notebooks]
+
+    def test_folding(self):
+        self.click(self.left.titles[1])
+        self.assertEqual(loop.call(self.folded), [False] * 3)  # might be a double click
+        self.becomes([False, True, False], self.folded)
+        self.click(self.fold(0), dx=12)
+        self.becomes([True, True, False], self.folded)
+        self.stays(self.folded)
+        self.click(self.left.fold_all)
+        self.becomes([True] * 3, self.folded)
+        self.click(self.left.fold_all)
+        self.becomes([False] * 3, self.folded)
+        self.assertFalse(loop.call(lambda: self.window.dirty))
+
+    def test_tabs_are_added_and_deleted(self):
+        self.click(self.tip("在存檔的這個視窗新增 tab", self.left.card(1)))
+        self.becomes(4, lambda: len(self.left.tab_widgets[1]))
+        self.until(lambda: self.left.tab_widgets[1][3][1].get_mapped(), "the name can be typed")
+        screen.type("fresh")
+        screen.key("Return")
+        self.becomes(("two", ["t1", "t2", "t3", "fresh"]), lambda: self.outline()[1])
+        delete = "從手動存檔刪除這個 tab（不會關閉執行中的 tab）"
+        self.click(self.tip(delete, self.tab(1, 0)))
+        self.becomes(["t2", "t3", "fresh"], lambda: self.outline()[1][1])
+        self.becomes(2, lambda: self.left.notebooks[1].get_current_page())
+        self.click(self.tip(delete, self.tab(2, 0)))  # the only one takes the window along
+        self.becomes(["one", "two"], lambda: [n for n, _ in self.outline()])
+        self.press("復原編輯")
+        self.becomes(self.outline(self.saved["windows"]), self.outline)
+        self.click(self.tip(delete, self.tab(1, 2)))
+        self.becomes(["t1", "t2"], lambda: self.outline()[1][1])
+        self.press("套用編輯")
+        self.until(lambda: self.outline(self.disk())[1][1] == ["t1", "t2"], "it is written")
+
+    def test_delete_a_window(self):
+        self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(0)))
+        self.becomes(["two", "three"], lambda: [n for n, _ in self.outline()])
+        self.assertEqual(len(self.disk()), 3)
+        self.press("套用編輯")
+        self.until(lambda: len(self.disk()) == 2, "it is written")
+
+    def test_change_from_outside(self):
+        other = copy.deepcopy(self.saved)
+        other["windows"][0]["name"] = "outside"
+        ui.S.Store().write(other, ui.S.Store().digest(), "x")
+        self.becomes("outside", lambda: self.left.titles[0].get_text())
+        self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(2)))
+        self.becomes(2, lambda: len(self.outline()))
+        other["windows"][0]["name"] = "again"
+        ui.S.Store().write(other, ui.S.Store().digest(), "x")
+        self.stays(lambda: len(self.outline()))
+        self.press("套用編輯")
+        self.press("用我的編輯覆蓋", self.dialog(Gtk.MessageDialog))
+        self.until(lambda: self.outline(self.disk())[0][0] == "outside", "mine is written")
+        self.assertEqual(len(self.disk()), 2)
+
+
+class Dragging(Dashboard):
+    def names(self):
+        return [n for n, _ in self.outline()]
+
+    def test_window(self):
+        for part, at in ((self.right.panes[0], {}), (self.fold(0, self.right), {})):
+            self.drag(part, self.empty_place(), **at)
+            self.becomes(["one", "two", "three", "live"], self.names)
+            self.press("復原編輯")
+            self.becomes(3, lambda: len(self.names()))
+        self.drag(self.right.panes[0], self.place(self.right.panes[2]))
+        self.assertEqual(len(self.stays(self.names)), 3)
+
+    def test_known_window(self):
+        pane = self.right.panes[2]  # of the window with the same Claude session as "one"
+        self.drag(pane, self.place(self.left.card(1)))
+        self.press("取消", self.dialog(Gtk.MessageDialog))
+        self.assertEqual(len(self.stays(self.names)), 3)
+        self.live[1]["tabs"][0]["layout"]["ratio"] = 0.7
+        self.until(lambda: self.right.windows[1]["tabs"][0]["layout"]["ratio"] == 0.7, "it is updated")
+        self.drag(self.right.panes[2], self.place(self.left.card(1)))
+        self.press("取代", self.dialog(Gtk.MessageDialog))
+        self.becomes(0.7, lambda: self.window.state["windows"][0]["tabs"][0]["layout"]["ratio"])
+        self.assertEqual(loop.call(self.names), ["one", "two", "three"])
+
+    def test_window_that_cannot_be_read(self):
+        self.partial.add(0)
+        self.until(lambda: self.window.partial, "it is known")
+        self.drag(self.right.panes[0], self.empty_place())
+        self.until(lambda: "放大中" in self.window.info_label.get_text(), "the reason is shown")
+        self.assertEqual(len(loop.call(self.names)), 3)
+
+    def test_tab(self):
+        target = self.place(self.left.card(1))
+        screen.carry(self.place(self.tab(0, 1, self.right)), target)
+        marked = lambda: [self.left.card(n).get_style_context().has_class("drop-target")
+                          for n in range(len(self.left.cards))]
+        self.becomes([False, True, False], marked)
+        screen.button(False)
+        self.becomes(["t1", "t2", "t3", "l2"], lambda: self.outline()[1][1])
+        self.becomes([False] * 3, marked)
+        self.becomes(3, lambda: self.left.notebooks[1].get_current_page())
+        self.drag(self.tab(0, 1, self.right), self.place(self.left.card(0)))
+        self.press("移到這裡", self.dialog(Gtk.MessageDialog))
+        self.becomes([("one", ["", "l2"]), ("two", ["t1", "t2", "t3"]), ("three", ["only"])], self.outline)
+
+    def test_tab_beside_the_windows(self):
+        self.drag(self.tab(0, 0, self.right), self.empty_place())
+        self.becomes(("", ["l1"]), lambda: self.outline()[-1])
+
+    def test_click_on_a_running_tab_still_shows_it(self):
+        self.click(self.tab(0, 1, self.right))
+        self.becomes(1, self.right.notebooks[0].get_current_page)
+        self.assertEqual(len(loop.call(self.names)), 3)
+
+
+class ManyWindows(Dashboard):
+    saved = state(*[window(term(), name=f"w{i}", tabs=["x"]) for i in range(8)])
+
+    def test_drag_scrolls_at_the_edges(self):
+        scroller = self.left.get_ancestor(Gtk.ScrolledWindow)
+        position = scroller.get_vadjustment().get_value
+        height = loop.call(scroller.get_allocated_height)
+        self.assertEqual(loop.call(position), 0)
+        bottom = self.place(scroller, dy=height - 15)
+        screen.carry(self.place(self.tab(0, 1, self.right)), bottom)
+        self.until(lambda: position() >= scroller.get_vadjustment().get_upper()
+                   - scroller.get_vadjustment().get_page_size(), "it scrolls down", 10)
+        screen.button(False)
+        self.becomes(["x", "l2"], lambda: self.outline()[7][1])
+        self.assertEqual(loop.call(lambda: self.window.drag_timer), 0)
+        screen.carry(self.place(self.tab(0, 0, self.right)), self.place(scroller, dy=15))
+        self.until(lambda: position() == 0, "it scrolls up", 10)
+        screen.button(False)
+        self.becomes(["x", "l1"], lambda: self.outline()[0][1])
+
+
+class Saving(Dashboard):
+    def test_save_what_runs(self):
+        self.press("儲存現況")
+        self.until(lambda: len(self.disk()) == 2, "it is written")
+        self.assertEqual(self.outline(self.disk()), [("live", ["l1", "l2"]), ("one", [""])])
+
+    def test_restore_only_what_is_chosen(self):
+        with mock.patch.object(ui.restore, "launch") as launch:
+            self.press("還原…")
+            dialog = self.dialog(ui.RestoreDialog)
+            self.click(self.widget(dialog, label="one"), dx=8)
+            self.press("開啟選取的視窗", dialog)
+            self.closed(dialog)
+            self.until(lambda: launch.called, "it is started")
+        self.assertEqual([w["label"] for w in launch.call_args[0][0]], ["two", "three"])
+
+    def test_go_back_to_a_snapshot(self):
+        self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(0)))
+        self.press("套用編輯")
+        self.until(lambda: len(self.disk()) == 2, "it is written")
+        self.press("快照…")
+        dialog = self.dialog(ui.SnapshotDialog)
+        self.click(loop.call(lambda: dialog.list.get_row_at_index(0)))
+        self.press("設為手動存檔", dialog)
+        self.until(lambda: len(self.disk()) == 3, "it is back")
+
+
+class NothingSaved(Dashboard):
+    saved = None
+
+    def test_first_window_is_dragged(self):
+        self.drag(self.right.panes[0], self.empty_place())
+        self.becomes([("live", ["l1", "l2"])], lambda: self.outline() if self.window.state else None)
+        self.press("套用編輯")
+        self.until(lambda: os.path.exists(self.path), "it is written")
+
+
+if __name__ == "__main__":
+    unittest.main()

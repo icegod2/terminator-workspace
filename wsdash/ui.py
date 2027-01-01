@@ -6,7 +6,6 @@ import shlex
 import signal
 import threading
 
-import cairo
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -214,22 +213,18 @@ class LayoutView(Gtk.Box):
         self.fold_all.set_visible(len(self.keys) > 1)
         self.fold_all.set_label("全部展開" if self.folded >= set(self.keys) else "全部收合")
 
-    def drag_from(self, widget, number, heading, tab=None):
+    def drag_from(self, widget, number, tab=None):
         """Let a window, or one tab of it, be dragged by a part of it."""
         widget.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, DRAG, Gdk.DragAction.COPY)
-        widget.connect("drag-begin", self.on_drag_begin, number, heading, tab)
+        widget.connect("drag-begin", self.on_drag_begin, number, tab)
         widget.connect("drag-data-get", lambda _w, _c, data, *_: data.set(data.get_target(), 8, b"1"))
 
-    def on_drag_begin(self, _widget, context, number, heading, tab):
+    def on_drag_begin(self, _widget, context, number, tab):
         # What is running may change before the button is released
         self.dragged = self.keys[number], copy.deepcopy(self.windows[number]), tab
-        size = heading.get_allocation()
-        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size.width, size.height)
-        picture = cairo.Context(surface)
-        picture.set_source_rgb(0.04, 0.07, 0.04)
-        picture.paint()
-        heading.draw(picture)
-        Gtk.drag_set_icon_surface(context, surface)
+        window = self.windows[number]
+        name = S.window_label(window) if tab is None else S.tab_label(window["tabs"][tab], tab)
+        Gtk.drag_set_icon_widget(context, label(name, "heading drag-icon", visible=True), 0, 0)
 
     @staticmethod
     def summarize(summary, window, ctx):
@@ -361,7 +356,7 @@ class LayoutView(Gtk.Box):
                     tab.add(text)
                     tab.set_tooltip_text("拖到左邊的某個視窗，可只加入這個 tab")
                     tab.show_all()
-                    self.drag_from(tab, n, tab, i)
+                    self.drag_from(tab, n, i)
                 notebook.append_page(grid, tab)
             if self.on_add_tab:
                 button = Gtk.Button.new_from_icon_name("list-add-symbolic", Gtk.IconSize.BUTTON)
@@ -391,7 +386,7 @@ class LayoutView(Gtk.Box):
             if self.draggable:
                 fold.set_tooltip_text("單擊可收合或展開，拖到左邊可加入手動存檔")
                 for part in [fold] + self.panes[first:]:
-                    self.drag_from(part, n, heading)
+                    self.drag_from(part, n)
             if self.on_delete:
                 button = Gtk.Button.new_from_icon_name("user-trash-symbolic", Gtk.IconSize.BUTTON)
                 button.set_relief(Gtk.ReliefStyle.NONE)

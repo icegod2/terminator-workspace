@@ -47,6 +47,8 @@ scrollbar slider:hover { background-color: @dim; }
 
 .column { font-weight: bold; color: @amber; }
 .heading { font-weight: bold; color: @amber; }
+/* GTK starts it 24 pixels wide, so the sides must stay below that */
+.drag-icon { padding: 4px 10px; border: 1px solid @amber; background-color: @raised; }
 .drop-zone:drop(active) { box-shadow: inset 0 0 0 2px @amber; }
 .card { border: 1px solid @line; }
 .card.drop-target { border-color: @amber; background-color: alpha(@amber, .14); }

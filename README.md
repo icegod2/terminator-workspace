@@ -93,5 +93,9 @@ wsdash restore --auto        # 還原自動儲存
 ## 測試
 
 ```bash
-python3 -m unittest discover tests
+python3 -m unittest discover tests        # 全部，約半分鐘
+python3 -m unittest tests.test_wsdash     # 只測邏輯，幾秒
+python3 -m unittest tests.test_ui         # 只測介面
 ```
+
+`tests/test_ui.py` 在獨立的虛擬螢幕裡，以真正的滑鼠與鍵盤事件操作介面：點擊、雙擊、拖拉、改名、套用與還原前的選擇。全部使用假資料，不會動到你的存檔、執行中的視窗或滑鼠。需要 `xvfb`（在背景執行）或 `xserver-xephyr`（會開一個視窗），以及 `libxtst6`；沒有時會略過。
