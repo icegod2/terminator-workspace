@@ -134,6 +134,20 @@ class CarryOver(unittest.TestCase):
         self.assertEqual(new["windows"][0]["tabs"][0]["layout"]["children"][1]["programs"],
                          {"command": {"line": "make"}})
 
+    def test_command_that_changed_directory(self):
+        cmd = {"line": "mkdir -p x && cd x; exec bash"}
+        tmux = {"session": "s"}
+        for old_name, new_name, sibling in (("t", "t", {}), ("", "", {"tmux": tmux})):
+            old = state(window(split(term("/usr", **sibling), term("/tmp", command=cmd)), tabs=[old_name]))
+            new = state(window(split(term("/var", **sibling), term("/tmp/x")), tabs=[new_name]))
+            self.assertEqual(S.carry_over(old, new), [])
+            pane = new["windows"][0]["tabs"][0]["layout"]["children"][1]
+            self.assertEqual((pane["cwd"], pane["programs"]), ("/tmp", {"command": cmd}))
+        # another tab altogether: reported, not guessed
+        new = state(window(split(term("/var"), term("/tmp/x")), tabs=["other"]))
+        self.assertTrue(S.carry_over(state(window(split(term("/usr"), term("/tmp", command=cmd)),
+                                                  tabs=["t"])), new))
+
     def test_ambiguous_is_reported_not_guessed(self):
         old = state(window(term(command={"line": "make"}), term()))
         new = state(window(term(), term()))

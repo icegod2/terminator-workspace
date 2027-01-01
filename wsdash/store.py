@@ -120,6 +120,10 @@ def validate(state):
 
 # --- Keeping what only the dashboard knows --------------------------------
 
+def shape(tab):
+    return [path for path, _ in terminals(tab["layout"])]
+
+
 def _unique_pairs(old, new, match):
     """Pairs that are each other's only candidate."""
     forward = {i: [j for j, n in enumerate(new) if match(o, n)] for i, o in enumerate(old)}
@@ -146,7 +150,17 @@ def carry_over(old, new):
         return o[2] == n[2] and o[3]["cwd"] == n[3]["cwd"] and (a == b or not a or not b)
 
     pairs, left, right = [], list(range(len(olds))), list(range(len(news)))
-    for match in (same_id("claude"), same_id("tmux"), same_place):
+
+    def same_tab(o, n):
+        """A command may have left its directory, so that alone is no reason to
+        lose it: the pane counts as the same if the rest of its tab is."""
+        if "command" not in o[3]["programs"] or o[2] != n[2] or shape(o[1]) != shape(n[1]):
+            return False
+        a, b = o[1].get("name"), n[1].get("name")
+        linked = any(olds[i][1] is o[1] and news[j][1] is n[1] for i, j in pairs)
+        return linked or bool(a and a == b)
+
+    for match in (same_id("claude"), same_id("tmux"), same_place, same_tab):
         for i, j in _unique_pairs([olds[i] for i in left], [news[j] for j in right], match):
             pairs.append((left[i], right[j]))
         left = [i for i in left if i not in {p[0] for p in pairs}]
@@ -162,6 +176,9 @@ def carry_over(old, new):
             if key == "command" and "claude" in target:
                 continue
             target.setdefault(key, copy.deepcopy(data))
+            if key == "command":
+                # It was written for the directory it starts in
+                news[j][3]["cwd"] = olds[i][3]["cwd"]
             carried.add((i, key))
 
     for level, label in ((0, "視窗"), (1, "tab")):
