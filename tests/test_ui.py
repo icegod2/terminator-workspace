@@ -514,9 +514,11 @@ class Working(Dashboard):
         self.addCleanup(patch.stop)
         self.list = self.window.work
 
-    def enter(self):
+    def enter(self, unfold=True):
         self.press("工作模式")
         self.until(lambda: self.list.get_mapped(), "the list is shown")
+        if unfold:  # it starts folded, which most tests have no use for
+            loop.call(lambda: self.list.on_fold_all(None))
 
     def selected(self):
         return [k for k, p in self.list.panes.items() if p.get_style_context().has_class("selected")]
@@ -571,6 +573,19 @@ class Working(Dashboard):
         self.answer = False
         self.click(self.list.panes[1001])
         self.until(lambda: "沒有找到這個窗格" in self.window.info_label.get_text(), "it says so")
+
+    def test_starts_folded(self):
+        self.enter(unfold=False)
+        content = lambda: [c[3].get_visible() for c in self.list.cards.values()]
+        self.becomes([False] * 3, content)
+        self.click(self.list.cards[1][2])  # the name still brings the window
+        self.becomes(("bring", 101), lambda: self.asked[-1])
+        self.click(self.list.cards[0][1])
+        self.becomes([True, False, False], content)
+        self.live.append(window(term(), name="new one"))
+        self.becomes([True, False, False, False], content)  # so does a new one
+        self.press("全部收合", self.list.fold_all)
+        self.becomes([False] * 4, content)
 
     def test_folding_outlasts_changes(self):
         self.enter()

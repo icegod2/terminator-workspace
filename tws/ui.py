@@ -507,7 +507,7 @@ class WorkList(Gtk.Box):
     def __init__(self, on_window, on_pane, on_session):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=8)
         self.on_window, self.on_pane, self.on_session = on_window, on_pane, on_session
-        self.signature, self.folded = None, set()
+        self.signature, self.opened = None, set()  # all others are folded
         # By key of the window, by shell or session name, by key of the window
         self.cards, self.panes, self.tab_labels = {}, {}, {}
         self.shown = None, None  # key and shell of what is beside the list
@@ -562,13 +562,13 @@ class WorkList(Gtk.Box):
         self.show_fold_all()
 
     def on_fold_all(self, _button):
-        self.folded = set() if self.folded >= set(self.cards) else set(self.cards)
+        self.opened = set() if self.opened & set(self.cards) else set(self.cards)
         for key in self.cards:
             self.show_fold(key)
 
     def show_fold_all(self):
         self.fold_all.set_visible(len(self.cards) > 1)
-        self.fold_all.set_label(tr("全部展開") if self.folded >= set(self.cards) else tr("全部收合"))
+        self.fold_all.set_label(tr("全部收合") if self.opened & set(self.cards) else tr("全部展開"))
 
     def add_pane(self, content, name, on_click):
         pane = self.panes[name] = Pane(on_click)
@@ -582,7 +582,7 @@ class WorkList(Gtk.Box):
         arrow.get_style_context().add_class("fold")
 
         def fold(*_):
-            self.folded ^= {key}
+            self.opened ^= {key}
             self.show_fold(key)
         arrow.connect("clicked", fold)
         title = Gtk.Button(relief=Gtk.ReliefStyle.NONE)
@@ -600,8 +600,8 @@ class WorkList(Gtk.Box):
 
     def show_fold(self, key):
         _, arrow, _, content = self.cards[key]
-        arrow.get_child().set_text("▸" if key in self.folded else "▾")
-        content.set_visible(key not in self.folded)
+        arrow.get_child().set_text("▾" if key in self.opened else "▸")
+        content.set_visible(key in self.opened)
         self.show_fold_all()
 
     def mark(self, key, shell=None):
@@ -1504,6 +1504,7 @@ class Dashboard(Gtk.ApplicationWindow):
             self.state, self.original, self.digest = old.state, old.original, old.digest
         self.keep_open(old.saved_view.opened, (old.state or {"windows": []})["windows"])
         self.live_view.opened = set(old.live_view.opened)
+        self.work.opened = set(old.work.opened)
         self.refresh()
 
     def refresh(self):

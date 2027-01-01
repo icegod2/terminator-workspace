@@ -112,7 +112,7 @@ Work mode reduces the main window to a narrow column at the left edge of the scr
 | Click a pane | Shows its window, switches to the corresponding tab and focuses the pane |
 | Click a window name | Shows the window and keeps its current tab |
 | Click a background tmux session | Opens a new Terminator window attached to the session; the window remains open after leaving work mode |
-| Click an arrow | Folds or unfolds a window; the button above the list folds or unfolds all windows |
+| Click an arrow | Unfolds or folds a window (folded by default); the button above the list folds or unfolds all windows |
 
 Returning to backup mode or closing the main window restores the original position, size and maximized state of all windows that were moved. Windows moved by the user are left unchanged. If the program terminates unexpectedly, the windows remain on the right.
 
