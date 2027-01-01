@@ -58,6 +58,9 @@ notebook > header tab { background: transparent; color: @dim; padding: 3px 12px;
 notebook > header tab:hover { color: @green; }
 notebook > header tab:checked { color: @green; border-bottom-color: @amber; }
 
+.close-tab { padding: 0 2px; margin-left: 6px; min-height: 18px; min-width: 18px; color: @dim; }
+.close-tab:hover { color: @red; border-color: @red; }
+
 .pane { background-color: @raised; padding: 6px 12px; border: 1px solid @line; }
 .pane.claude { border-left: 3px solid @amber; }
 .pane.tmux { border-left: 3px solid @green; }

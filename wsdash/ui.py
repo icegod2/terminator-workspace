@@ -127,13 +127,14 @@ class LayoutView(Gtk.Box):
     """Windows, tabs and splits, drawn roughly to scale."""
 
     def __init__(self, empty_text, on_select=None, on_delete=None,
-                 on_rename=None, on_add_tab=None, on_open=None):
+                 on_rename=None, on_add_tab=None, on_open=None,
+                 on_delete_tab=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=14, border_width=12)
         self.set_vexpand(False)  # the panes inside ask for more; stay at the top
         self.empty_text, self.on_select, self.on_delete = empty_text, on_select, on_delete
         self.on_rename, self.on_add_tab, self.on_open = on_rename, on_add_tab, on_open
+        self.on_delete_tab = on_delete_tab
         self.end_rename = lambda revert=False: None  # replaced while a name is typed
-        self.click = 0  # waiting to see whether it becomes a double click
         self.signature, self.windows = None, []
         self.panes, self.notebooks, self.titles, self.tab_labels = [], [], [], []
         self.selected = None
@@ -245,7 +246,6 @@ class LayoutView(Gtk.Box):
 
     def rename(self, target, shown, entry):
         """Type a name in place of the widget that shows it."""
-        self.cancel_click()
         self.end_rename()
         before = target.get("name")
 
@@ -280,7 +280,6 @@ class LayoutView(Gtk.Box):
 
     def on_tab_press(self, _widget, event, number, tab):
         if event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS and event.button == 1:
-            self.cancel_click()
             GLib.idle_add(lambda: self.on_open(self.tab_pane(number, tab), True) and False)
             return True
         return False
@@ -295,23 +294,7 @@ class LayoutView(Gtk.Box):
             return self.selected
         return next((i for i, t in found if "claude" in t["programs"]), found[0][0])
 
-    def later(self, action):
-        """Do something that moves things around, so not before a second
-        click could have come."""
-        def run():
-            self.click = 0
-            action()
-            return False
-        self.cancel_click()
-        self.click = GLib.timeout_add(self.double_click_time(), run)
-
-    def cancel_click(self):
-        if self.click:
-            GLib.source_remove(self.click)
-            self.click = 0
-
     def rebuild(self, windows):
-        self.cancel_click()
         self.end_rename()
         pages = [n.get_current_page() for n in self.notebooks]
         clear(self)
@@ -323,8 +306,6 @@ class LayoutView(Gtk.Box):
             title = label("", "heading", ellipsize=Pango.EllipsizeMode.END)
             notebook = Gtk.Notebook(scrollable=True)
             self.titles.append(title)
-            if self.on_select:
-                notebook.connect("button-press-event", self.on_tab_click, n)
             self.tab_widgets.append([])
             for i, t in enumerate(w["tabs"]):
                 text = label()
@@ -338,6 +319,13 @@ class LayoutView(Gtk.Box):
                     entry = Gtk.Entry(no_show_all=True, width_chars=16, truncate_multiline=True)
                     tab.add(shown)
                     tab.add(entry)
+                    close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
+                    close.set_relief(Gtk.ReliefStyle.NONE)
+                    close.set_focus_on_click(False)
+                    close.set_tooltip_text("從手動存檔刪除這個 tab（不會關閉執行中的 tab）")
+                    close.get_style_context().add_class("close-tab")
+                    close.connect("clicked", lambda _b, n=n, i=i: self.on_delete_tab(n, i))
+                    tab.add(close)
                     tab.show_all()
                     self.tab_widgets[-1].append((shown, entry))
                 grid = self.draw(t["layout"])
@@ -397,21 +385,11 @@ class LayoutView(Gtk.Box):
         self.select(self.selected if self.selected is not None
                     and self.selected < len(self.panes) else None)
 
-    def on_tab_click(self, notebook, event, number):
-        """Show a pane of the clicked tab in the editor."""
-        if isinstance(Gtk.get_event_widget(event), Gtk.Button):
-            return False  # a pane or the button that adds a tab, on its way up
-        def select():
-            self.on_select(self.tab_pane(number, notebook.get_current_page()))
-            return False
-        GLib.idle_add(select)  # after the notebook has switched
-        return False
-
     def draw(self, node):
         if node["type"] == "Terminal":
             index = len(self.panes)
             pane = Pane(self.on_select and (lambda: self.on_select(index)),
-                        lambda: self.cancel_click() or self.on_open(index))
+                        lambda: self.on_open(index))
             self.panes.append(pane)
             pane.set_hexpand(True)
             pane.set_vexpand(True)
@@ -428,16 +406,6 @@ class LayoutView(Gtk.Box):
             grid.attach(a, 0, 0, 1, first)
             grid.attach(b, 0, first, 1, CELLS - first)
         return grid
-
-    def reveal(self):
-        """Scroll so that the selected pane can be seen."""
-        if self.selected is not None and self.selected < len(self.panes):
-            pane = self.panes[self.selected]
-            where = pane.translate_coordinates(self, 0, 0)
-            if where:
-                adjustment = self.get_ancestor(Gtk.ScrolledWindow).get_vadjustment()
-                adjustment.clamp_page(where[1] - 90, where[1] + pane.get_allocated_height() + 12)
-        return False
 
     def select(self, index):
         self.selected = index
@@ -892,8 +860,8 @@ class Dashboard(Gtk.ApplicationWindow):
         self.hold.connect("response", self.on_offer)
 
         self.saved_view = LayoutView("還沒有手動存檔。按「儲存現況」記下目前的工作區。",
-                                     self.on_click, self.on_delete, self.on_rename, self.on_add_tab,
-                                     self.on_open)
+                                     self.on_select, self.on_delete, self.on_rename, self.on_add_tab,
+                                     self.on_open, self.on_delete_tab)
         self.live_view = LayoutView("沒有可讀取的 Terminator 視窗")
         self.live_problems = label("", "error", wrap=True, margin=8, no_show_all=True)
         self.extra = label("", wrap=True, margin=8, selectable=True, no_show_all=True)
@@ -907,26 +875,21 @@ class Dashboard(Gtk.ApplicationWindow):
             column = box(spacing=0)
             head = box(False, margin_start=12, margin_end=12, margin_top=6)
             head.set_size_request(-1, 30)
-            head.pack_start(label(title, "column"), True, True, 0)
+            head.pack_start(label(title, "column"), False, False, 0)
+            if view is self.saved_view:
+                head.pack_start(label("雙擊 tab 或窗格可編輯", "dim"), False, False, 0)
             head.pack_end(view.fold_all, False, False, 0)
             column.pack_start(head, False, False, 0)
             column.pack_start(scrolled(child), True, True, 0)
             add(column, True, False)
         self.auto_label = label("", "dim", margin=6, ellipsize=Pango.EllipsizeMode.END)
-        self.editor = Editor(self)
-        rows = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, position=420)
-        rows.pack1(columns, True, False)
-        # Only there while a pane is selected
-        self.editor_area = scrolled(self.editor, no_show_all=True)
-        rows.pack2(self.editor_area, False, False)
-        self.editor.set_focus_vadjustment(self.editor_area.get_vadjustment())
         self.stats, self.shown_stats = box(False, 8), None
         self.stats.get_style_context().add_class("stats")
         outer = box(spacing=0)
         outer.pack_start(self.hold, False, False, 0)
         outer.pack_start(self.info, False, False, 0)
         outer.pack_start(self.stats, False, False, 0)
-        outer.pack_start(rows, True, True, 0)
+        outer.pack_start(columns, True, True, 0)
         outer.pack_start(self.auto_label, False, False, 0)
         self.add(outer)
         self.connect("delete-event", self.on_close)
@@ -943,7 +906,6 @@ class Dashboard(Gtk.ApplicationWindow):
         return self.state != self.original
 
     def load(self):
-        self.saved_view.cancel_click()
         self.saved_view.end_rename()
         folds = [id(w) in self.saved_view.folded for w in (self.state or {"windows": []})["windows"]]
         try:
@@ -957,7 +919,6 @@ class Dashboard(Gtk.ApplicationWindow):
         if len(windows) == len(folds):  # most likely the same ones, read again
             self.saved_view.folded = {id(w) for w, folded in zip(windows, folds) if folded}
         self.saved_view.selected = None
-        self.show_editor(None)
         self.refresh()
         self.saved_view.select(None)
 
@@ -995,18 +956,12 @@ class Dashboard(Gtk.ApplicationWindow):
     def edited(self):
         self.refresh()
 
-    def on_click(self, index):
+    def on_select(self, index):
         self.saved_view.select(index)
-        if self.editor_area.get_visible():
-            self.show_editor(list(S.all_terminals(self.state))[index])
-            self.saved_view.later(self.saved_view.reveal)
-        else:
-            self.saved_view.later(lambda: self.on_select(index))
 
     def on_open(self, index, name_first=False):
         """Edit a pane in a window of its own, which saves by itself."""
         self.saved_view.end_rename()
-        self.saved_view.cancel_click()
         self.saved_view.select(index)
         terms = list(S.all_terminals(self.state))
         window, tab, _, term = terms[index]
@@ -1030,26 +985,11 @@ class Dashboard(Gtk.ApplicationWindow):
         if answer == Gtk.ResponseType.OK:
             window.clear()
             window.update(result)
-            if self.editor_area.get_visible():
-                self.show_editor(list(S.all_terminals(self.state))[index])
             self.edited()
             self.on_apply()
 
-    def on_select(self, index):
-        self.saved_view.select(index)
-        self.show_editor(list(S.all_terminals(self.state))[index])
-        GLib.timeout_add(50, self.saved_view.reveal)  # once the space is divided again
-
-    def show_editor(self, target):
-        self.editor.show_target(target)
-        if target:
-            self.editor.show()
-        self.editor_area.set_visible(bool(target))
-
     def on_rename(self, target, name):
         """target: a window or a tab of the save. None takes the name away."""
-        if id(target) in self.editor.names:
-            self.editor.names[id(target)].set_text(name or "")
         if name is None:
             target.pop("name", None)
         else:
@@ -1074,12 +1014,32 @@ class Dashboard(Gtk.ApplicationWindow):
         # Not now: this runs inside a signal of a button that is being replaced
         GLib.idle_add(show)
 
+    def on_delete_tab(self, number, tab):
+        """Drop a tab from the save, and its window if there is no other."""
+        window, view = self.state["windows"][number], self.saved_view
+        if len(window["tabs"]) == 1:
+            self.on_delete(number)
+            return
+        view.end_rename()
+        page = view.notebooks[number].get_current_page()
+        removed = window["tabs"].pop(tab)
+        page = min(page - (tab < page), len(window["tabs"]) - 1)
+        view.selected = None
+
+        def show():
+            self.edited()
+            view.notebooks[number].set_current_page(page)
+            return False
+        # Not now: this runs inside a signal of a button that is being replaced
+        GLib.idle_add(show)
+        self.notify_user(f"已移除「{S.window_label(window)}」的 tab「{S.tab_label(removed, tab)}」。"
+                         "按「套用編輯」寫入存檔，或按「復原編輯」取消。")
+
     def on_delete(self, number):
         """Drop a window from the save; like any edit, it has to be applied."""
         window = self.state["windows"].pop(number)
         self.saved_view.notebooks.pop(number)  # the others keep their open tab
         self.saved_view.selected = None
-        self.show_editor(None)
         # Not now: this runs inside a signal of a button that is being replaced
         GLib.idle_add(lambda: self.edited() and False)
         self.notify_user(f"已移除視窗 {number + 1}「{S.window_label(window)}」。"
