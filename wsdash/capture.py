@@ -1,0 +1,136 @@
+"""The save flow: ask Terminator for its layout, then add what runs where.
+
+Terminals are joined to programs by pid and tty only, never by guessing.
+"""
+import glob
+import json
+import os
+import socket
+import time
+
+from . import procs as P
+from .providers import PROVIDERS, Context
+from .store import terminals
+
+PROFILE_PREFIX = "wsdash"
+
+
+def runtime_dir():  # must agree with plugin/workspace_dashboard.py
+    return os.environ.get("WSDASH_RUNTIME_DIR") or os.path.join(
+        os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache"),
+        "workspace-dashboard")
+
+
+def ask(path, timeout=3.0):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(timeout)
+        s.connect(path)
+        data = b""
+        while True:
+            part = s.recv(65536)
+            if not part:
+                break
+            data += part
+    answer = json.loads(data)
+    if answer.get("error"):
+        raise RuntimeError(answer["error"])
+    if answer.get("protocol") != 1:
+        raise RuntimeError("外掛版本不符，請重新執行 install.sh")
+    return answer
+
+
+def boot_id():
+    with open("/proc/sys/kernel/random/boot_id") as f:
+        return f.read().strip()
+
+
+def original_profile(name):
+    """Restored terminals run in a generated profile named wsdash:N:original."""
+    parts = (name or "default").split(":", 2)
+    return parts[2] if len(parts) == 3 and parts[0] == PROFILE_PREFIX else name or "default"
+
+
+def enrich(term, ctx):
+    """Turn a terminal reported by the plugin into a saved one, in place."""
+    pid = term.pop("pid", None)
+    shell = ctx.procs.get(pid)
+    fg = P.foreground(ctx.procs, pid)
+    found = {"pid": pid, "tty": shell["tty"] if shell else None, "warnings": [], "programs": {},
+             "cwd": (P.cwd(fg["pid"]) if fg else None) or term.get("cwd") or os.path.expanduser("~"),
+             "foreground": P.cmdline(fg["pid"]) if fg else [], "comm": fg["comm"] if fg else ""}
+    if shell and found["tty"]:
+        for p in PROVIDERS:
+            data = p.detect(found, ctx)
+            if data:
+                found["programs"][p.key] = data
+    plain = found["comm"] in P.SHELLS or not found["comm"]
+    term.update(cwd=found["cwd"], programs=found["programs"],
+                profile=original_profile(term.get("profile")),
+                foreground=[] if plain else found["foreground"])
+    return found["warnings"]
+
+
+def capture():
+    """Returns {"windows", "problems", "warnings", "ctx"}.
+
+    problems: reasons why the result is incomplete; warnings: minor remarks.
+    """
+    procs = P.read_all()
+    ctx = Context(procs)
+    windows, problems, warnings = [], [], []
+    for name, error in ctx.errors.items():
+        problems.append(f"無法讀取 {name}：{error}")
+    answered = set()
+    for path in sorted(glob.glob(os.path.join(glob.escape(runtime_dir()), "*.sock"))):
+        stem = os.path.basename(path)[:-5]
+        if not stem.isdigit() or int(stem) not in procs:
+            continue  # left behind by a Terminator that crashed
+        try:
+            answer = ask(path)
+        except ConnectionRefusedError:
+            continue
+        except (OSError, ValueError, RuntimeError) as e:
+            problems.append(f"Terminator（PID {stem}）沒有正確回應：{e}")
+            answered.add(int(stem))
+            continue
+        answered.add(answer["pid"])
+        for win in answer["windows"]:
+            if win.pop("zoomed", False):
+                problems.append(f"視窗「{win['name'] or win['auto_name']}」有放大中的窗格，"
+                                "看不到其他窗格；請先還原大小")
+            windows.append(win)
+    for pid in P.terminators(procs):
+        if pid not in answered:
+            problems.append(f"Terminator（PID {pid}）尚未載入外掛；請在其中開一個新分頁或分割，若仍無效再重新開啟")
+    for w in windows:
+        for t in w["tabs"]:
+            for _, term in terminals(t["layout"]):
+                for text in enrich(term, ctx):
+                    warnings.append(f"{w['name'] or w['auto_name']} / "
+                                    f"{t['name'] or t['auto_name'] or '(未命名)'}：{text}")
+    return {"windows": windows, "problems": problems, "warnings": warnings, "ctx": ctx}
+
+
+def new_state(windows):
+    return {"version": 1, "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "boot_id": boot_id(), "windows": windows}
+
+
+def save(store, partial=False):
+    """Capture and store. Returns (saved?, problems, warnings)."""
+    from . import autosave
+    from .store import carry_over
+    found = capture()
+    problems, warnings = found["problems"], found["warnings"]
+    if not found["windows"]:
+        return False, problems + ["沒有讀到任何 Terminator 視窗，保留原本的存檔"], warnings
+    if problems and not partial:
+        return False, problems, warnings
+    state = new_state(found["windows"])
+    old, digest = store.load()
+    if old:
+        autosave.protect(store, old)
+        warnings += carry_over(old, state)
+    store.write(state, digest, "儲存現況")
+    autosave.release(store)
+    return True, problems, warnings

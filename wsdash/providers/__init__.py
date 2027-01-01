@@ -1,0 +1,90 @@
+"""What can run inside a terminal.
+
+To support another program, write a module with a Provider subclass and add it
+to PROVIDERS. A provider owns the entry `programs[key]` of a saved terminal.
+"""
+
+
+class Status:
+    """A short remark shown next to an entry. level: ok, off or bad."""
+
+    def __init__(self, text, level="off"):
+        self.text, self.level = text, level
+
+
+class Field:
+    """One editable value. `choices(ctx)` may offer (value dict, label) pairs."""
+
+    def __init__(self, key, label, hint="", choices=None):
+        self.key, self.label, self.hint, self.choices = key, label, hint, choices
+
+
+class Provider:
+    key = ""
+    label = ""
+    # Providers of one exclusive group replace each other in a terminal
+    group = ""
+    fields = ()
+
+    def collect(self, procs):
+        """Read the state of all running instances, once per snapshot."""
+        return None
+
+    def detect(self, term, ctx):
+        """Entry for a live terminal, or None.
+
+        term: pid, tty, cwd, foreground (argv), programs found so far."""
+        return None
+
+    def describe(self, data, ctx=None):
+        return self.label
+
+    def status(self, data, ctx):
+        """Status of a saved entry, compared with what runs now, or None."""
+        return None
+
+    def validate(self, data):
+        """Error message if the entry must not be used, else None."""
+        return None
+
+    def identity(self, data):
+        """Something that recognises the same entry in a later save, or None."""
+        return None
+
+    def launch(self, data, ctx):
+        """(shell command or None, note or None) for a restore."""
+        return None, None
+
+
+class Context:
+    """Everything known about the running system at one moment."""
+
+    def __init__(self, procs):
+        self.procs = procs
+        self.data, self.errors = {}, {}
+        for p in PROVIDERS:
+            try:
+                self.data[p.key] = p.collect(procs)
+            except Exception as e:  # one broken source must not stop the rest
+                self.errors[p.key] = str(e) or type(e).__name__
+                self.data[p.key] = None
+
+
+def validate_programs(programs):
+    for key, data in programs.items():
+        if key in BY_KEY:
+            if not isinstance(data, dict):
+                return f"{BY_KEY[key].label}：格式錯誤"
+            error = BY_KEY[key].validate(data)
+            if error:
+                return f"{BY_KEY[key].label}：{error}"
+    return None
+
+
+from .tmux import Tmux  # noqa: E402
+from .claude import Claude  # noqa: E402
+from .command import Command  # noqa: E402
+
+# Order matters: a provider may rely on entries found by earlier ones.
+PROVIDERS = [Tmux(), Claude(), Command()]
+BY_KEY = {p.key: p for p in PROVIDERS}

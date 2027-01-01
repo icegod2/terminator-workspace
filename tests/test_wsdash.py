@@ -1,0 +1,415 @@
+import json
+import os
+import re
+import shlex
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+from configobj import ConfigObj
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from wsdash import autosave, capture, procs, restore, store as S  # noqa: E402
+
+A = "b049e040-0983-4626-a34e-8a628aa136b8"
+B = "c049e040-0983-4626-a34e-8a628aa136b8"
+C = "d049e040-0983-4626-a34e-8a628aa136b8"
+
+
+def term(cwd="/tmp", **programs):
+    return {"type": "Terminal", "cwd": cwd, "programs": programs}
+
+
+def claude(sid=A, cwd="/tmp"):
+    return {"session_id": sid, "cwd": cwd}
+
+
+def split(a, b, kind="HPaned", ratio=0.5):
+    return {"type": kind, "ratio": ratio, "children": [a, b]}
+
+
+def window(*layouts, name="", tabs=None):
+    return {"name": name, "size": [800, 600], "tabs": [
+        {"name": (tabs or [""] * len(layouts))[i], "layout": x} for i, x in enumerate(layouts)]}
+
+
+def state(*windows):
+    return {"version": 1, "saved_at": "", "windows": list(windows)}
+
+
+class Ctx:
+    def __init__(self, procs=None, sessions=(), live=(), transcripts=(A, B), errors=()):
+        self.procs, self.errors = procs or {}, dict.fromkeys(errors, "x")
+        self.data = {
+            "tmux": {"sessions": {f"${i}": {"name": n, "panes": []} for i, n in enumerate(sessions)},
+                     "clients": {}},
+            "claude": {"live": list(live),
+                       "transcripts": {t: {"session_id": t, "title": "", "cwd": "/tmp", "mtime": 0}
+                                       for t in transcripts}},
+            "command": None}
+
+
+def steps(st, ctx, selected=None):
+    return [s for w in restore.plan(st, ctx, selected) for t in w["tabs"] for s in t["terminals"]]
+
+
+class TempDirs(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = d.name
+        for name in ("state", "rt", "claude/sessions", "claude/projects/p"):
+            os.makedirs(os.path.join(self.dir, name))
+        p = mock.patch.dict(os.environ, WSDASH_STATE_DIR=self.dir + "/state",
+                            WSDASH_RUNTIME_DIR=self.dir + "/rt", TMUX_TMPDIR=self.dir,
+                            CLAUDE_CONFIG_DIR=self.dir + "/claude")
+        p.start()
+        self.addCleanup(p.stop)
+
+
+class Store(TempDirs):
+    def setUp(self):
+        super().setUp()
+        self.store = S.Store()
+
+    def test_write_snapshots_and_private_modes(self):
+        one, two = state(window(term(), name="1")), state(window(term(), name="2"))
+        digest = self.store.write(one, None, "a")
+        self.store.write(two, digest, "b")
+        self.assertEqual(self.store.load()[0], two)
+        snaps = self.store.snapshots()
+        self.assertEqual([s["state"] for s in snaps], [one])
+        for path in (self.store.path, snaps[0]["path"]):
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(self.store.snapshot_dir).st_mode & 0o777, 0o700)
+
+    def test_conflict_keeps_the_other_version(self):
+        digest = self.store.write(state(window(term())), None, "a")
+        other = state(window(term(), name="other"))
+        self.store.write(other, digest, "b")
+        with self.assertRaises(S.Conflict):
+            self.store.write(state(window(term(), name="mine")), digest, "c")
+        self.assertEqual(self.store.load()[0], other)
+
+    def test_prune_spares_named(self):
+        digest = self.store.write(state(window(term())), None, "a")
+        self.store.snapshot("重要")
+        with mock.patch.object(S, "KEEP_UNNAMED", 3):
+            for i in range(6):
+                digest = self.store.write(state(window(term(), name=str(i))), digest, "x")
+        self.assertEqual(len(self.store.snapshots()), 4)
+        self.assertEqual(self.store.snapshots()[-1]["name"], "重要")
+
+    def test_invalid_is_refused(self):
+        for bad in (term(cwd="rel"), term(claude=claude(sid="x; rm -rf /")), term(command={"line": " "}),
+                    term(command={"line": "a\nb"}), term(tmux={"session": "a:b"}),
+                    term(tmux={"session": "-x"}), dict(split(term(), term()), children=[term()])):
+            with self.assertRaises(S.Invalid, msg=bad):
+                self.store.write(state(window(bad)), None, "x")
+        self.assertIsNone(self.store.load()[0])
+
+    def test_unknown_programs_survive(self):
+        st = state(window(term(vim={"file": "x"})))
+        self.store.write(st, None, "x")
+        self.assertEqual(self.store.load()[0], st)
+
+
+class CarryOver(unittest.TestCase):
+    def test_by_claude_id_even_when_moved(self):
+        old = state(window(term(claude=claude()), name="專案", tabs=["t"]))
+        new = state(window(split(term(), term(cwd="/usr", claude=claude()))))
+        self.assertEqual(S.carry_over(old, new), [])
+        self.assertEqual((new["windows"][0]["name"], new["windows"][0]["tabs"][0]["name"]), ("專案", "t"))
+
+    def test_command_by_place(self):
+        old = state(window(split(term(), term(command={"line": "make"}))))
+        new = state(window(split(term(), term())))
+        self.assertEqual(S.carry_over(old, new), [])
+        self.assertEqual(new["windows"][0]["tabs"][0]["layout"]["children"][1]["programs"],
+                         {"command": {"line": "make"}})
+
+    def test_ambiguous_is_reported_not_guessed(self):
+        old = state(window(term(command={"line": "make"}), term()))
+        new = state(window(term(), term()))
+        remarks = S.carry_over(old, new)
+        self.assertTrue(any("make" in r for r in remarks))
+        self.assertTrue(all(not t["programs"] for *_, t in S.all_terminals(new)))
+
+    def test_running_claude_wins_over_command(self):
+        old = state(window(term(command={"line": "make"})))
+        new = state(window(term(claude=claude())))
+        self.assertTrue(S.carry_over(old, new))
+        self.assertNotIn("command", new["windows"][0]["tabs"][0]["layout"]["programs"])
+
+
+class Plan(unittest.TestCase):
+    def test_claude(self):
+        (s,) = steps(state(window(term(claude=claude()))), Ctx())
+        self.assertIn(f"claude --resume {A}", s["run"])
+
+    def test_claude_never_opened_twice(self):
+        live = [{"session_id": A, "name": "", "status": ""}]
+        (s,) = steps(state(window(term(claude=claude()))), Ctx(live=live))
+        self.assertIsNone(s["run"])
+        a, b = steps(state(window(split(term(claude=claude()), term(claude=claude())))), Ctx())
+        self.assertTrue(a["run"] and not b["run"] and b["notes"])
+
+    def test_claude_without_transcript(self):
+        (s,) = steps(state(window(term(claude=claude()))), Ctx(transcripts=()))
+        self.assertTrue(s["run"] is None and s["notes"])
+
+    def test_existing_tmux_is_only_attached(self):
+        st = state(window(term(tmux={"session": "s"}, command={"line": "make"})))
+        (s,) = steps(st, Ctx(sessions=["s"]))
+        self.assertTrue(s["attach"] and s["run"] is None)
+        (s,) = steps(st, Ctx())
+        self.assertEqual((s["attach"], s["show"]), (False, "make"))
+
+    def test_selection(self):
+        self.assertEqual(len(steps(state(window(term()), window(term(), term())), Ctx(), {1})), 2)
+
+
+class TmuxRebuild(unittest.TestCase):
+    """Against a private tmux server."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = d.name
+        env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+        self.env = dict(env, TMUX_TMPDIR=d.name)
+        self.tmux("-f", "/dev/null", "new-session", "-d", "-s", "keep")
+        self.addCleanup(self.tmux, "kill-server")
+
+    def tmux(self, *args):
+        return subprocess.run(["tmux", *args], env=self.env, capture_output=True, text=True).stdout
+
+    def test_windows_panes_and_layout(self):
+        marker = os.path.join(self.dir, "ran")
+        pane = lambda cwd, active=False, **p: {"active": active, "cwd": cwd, "programs": p}
+        layout = "b045,120x40,0,0{60x40,0,0,0,59x40,61,0[59x31,61,0,1,59x8,61,32,2]}"
+        t = term("/usr", tmux={"session": "a b#1", "windows": [
+            {"index": 2, "name": "", "active": False, "layout": layout,
+             "panes": [pane("/etc"), pane("/var", True), pane("/tmp", command={"line": f"touch {marker}"})]},
+            {"index": 5, "name": "my #win", "active": True, "layout": "ab00,120x40,0,0,3",
+             "panes": [{"active": True, "shown": True}]}]})
+        st = S.validate(state(window(t)))
+        (s,) = steps(st, Ctx())
+        for path, text in restore.build_session(s, self.dir + "/1").items():
+            with open(path, "w") as f:
+                f.write(text)
+        for _ in range(2):  # the second run must find it and do nothing
+            subprocess.run(["bash", self.dir + "/1-tmux.sh"], env=self.env, stdin=subprocess.DEVNULL)
+        rows = self.tmux("list-panes", "-s", "-t", "=a b#1", "-F", "#{window_index} #{window_active}"
+                         "#{pane_active} #{pane_current_path} #{window_name}").splitlines()
+        self.assertEqual([r.split(" ")[:3] for r in rows],
+                         [["2", "00", "/etc"], ["2", "01", "/var"], ["2", "00", "/tmp"], ["5", "11", "/usr"]])
+        self.assertTrue(rows[-1].endswith(" my #win"))
+        got = self.tmux("display", "-p", "-t", "=a b#1:2", "#{window_layout}")
+        sizes = lambda text: re.findall(r"\d+x\d+,\d+,\d+", text)
+        self.assertEqual(sizes(got), sizes(layout))
+        for _ in range(50):
+            if os.path.exists(marker):
+                break
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(marker))
+
+    def test_bad_structure_is_refused(self):
+        good = {"index": 0, "name": "", "active": True, "layout": "b25d,80x24,0,0,0",
+                "panes": [{"active": True, "shown": True}]}
+        for bad in (dict(good, layout="x; rm"), dict(good, index="0; x"), dict(good, panes=[])):
+            with self.assertRaises(S.Invalid):
+                S.validate(state(window(term(tmux={"session": "s", "windows": [bad]}))))
+
+
+class Config(unittest.TestCase):
+    def build(self, st, user=""):
+        with tempfile.NamedTemporaryFile("w", suffix=".conf", encoding="utf-8") as f:
+            f.write(user)
+            f.flush()
+            config, files = restore.build_config(restore.plan(st, Ctx()), "/r", f.name)
+        config.filename = None
+        lines = [x.decode() if isinstance(x, bytes) else x for x in config.write()]
+        return ConfigObj(lines), files  # interpolation on, as in Terminator
+
+    def test_names_round_trip(self):
+        names = ["a, b #1", "it's", 'say "hi"', "%(x)s"]
+        config, _ = self.build(state(window(*[term()] * 4, name="專案, #1", tabs=names)))
+        layout = config["layouts"][restore.LAYOUT]
+        by_type = {v["type"]: v for v in layout.values()}
+        self.assertEqual(by_type["Window"]["title"], "專案, #1")
+        self.assertEqual(by_type["Notebook"]["labels"], names[:3] + ["% (x)s"])
+
+    def test_single_tab_has_no_notebook(self):
+        config, files = self.build(state(window(split(term(), term()), tabs=["test"])))
+        kinds = [v["type"] for v in config["layouts"][restore.LAYOUT].values()]
+        self.assertEqual(kinds, ["Window", "HPaned", "Terminal", "Terminal"])
+        self.assertEqual(len(files), 2)
+
+    def test_keeps_profile_and_enables_plugin(self):
+        t = dict(term(), profile="mine")
+        config, _ = self.build(state(window(t)), "[global_config]\n  enabled_plugins = X\n"
+                               "[profiles]\n  [[mine]]\n    font = Mono 9\n")
+        self.assertEqual(config["global_config"]["enabled_plugins"], ["X", restore.PLUGIN])
+        prof = config["profiles"][next(p for p in config["profiles"] if p != "mine")]
+        self.assertEqual((prof["font"], prof["use_custom_command"]), ("Mono 9", "True"))
+        name = next(p for p in config["profiles"] if p != "mine")
+        self.assertEqual(capture.original_profile(name), "mine")
+
+    def test_scripts_are_valid_shell(self):
+        line = """echo "it's $HOME" 'x' # 中文"""
+        for programs in ({}, {"command": {"line": line}}, {"claude": claude(cwd="/tmp")},
+                         {"tmux": {"session": "a b#'"}, "command": {"line": line}}):
+            _, files = self.build(state(window(term("/tmp/a'b c", **programs))))
+            for text in files.values():
+                self.assertEqual(subprocess.run(["bash", "-n"], input=text, text=True).returncode, 0)
+        run = restore.run_lines({}, "command", line)
+        self.assertEqual(shlex.split(run), ["bash", "-ic", line])
+
+
+class Capture(TempDirs):
+    """A fake plugin and fake processes; no Terminator involved."""
+
+    def setUp(self):
+        super().setUp()
+        self.pid = os.getpid()
+        def p(pid, ppid, comm, tty, pgrp=None, tpgid=None):
+            return {"pid": pid, "ppid": ppid, "comm": comm, "tty": tty, "pgrp": pgrp or pid,
+                    "tpgid": tpgid or pid, "start": str(pid)}
+        self.procs = {x["pid"]: x for x in (
+            p(self.pid, 1, "terminator", None),
+            p(10, self.pid, "bash", "/dev/pts/1", tpgid=11), p(11, 10, "claude", "/dev/pts/1", tpgid=11),
+            p(20, self.pid, "bash", "/dev/pts/2", tpgid=21), p(21, 20, "tmux: client", "/dev/pts/2", tpgid=21),
+            p(30, 1, "bash", "/dev/pts/3", tpgid=31), p(31, 30, "claude", "/dev/pts/3", tpgid=31),
+            p(40, 1, "bash", "/dev/pts/4", tpgid=41), p(41, 40, "claude", "/dev/pts/4", tpgid=41))}
+        for pid, sid in ((11, A), (31, B), (41, C)):
+            with open(f"{self.dir}/claude/sessions/{pid}.json", "w") as f:
+                json.dump({"pid": pid, "sessionId": sid, "cwd": "/c", "procStart": str(pid)}, f)
+        rows = {"list-sessions": ["$1 my s"], "list-panes": [
+                    "$1 @1 0 1 1 30 /dev/pts/3 1 b25d,80x24,0,0,0 bash",
+                    "$1 @2 4 0 1 40 /dev/pts/4 0 b25d,80x24,0,0,1 my win"],
+                "list-clients": ["/dev/pts/2 $1"]}
+        self.rows = rows
+        for patch in (mock.patch.object(procs, "read_all", lambda: self.procs),
+                      mock.patch.object(procs, "terminators", lambda _p: [self.pid]),
+                      mock.patch.object(procs, "cwd", lambda pid: f"/cwd{pid}"),
+                      mock.patch.object(procs, "cmdline", lambda pid: [self.procs[pid]["comm"]]),
+                      mock.patch("wsdash.providers.tmux.run", lambda cmd, *a: rows[cmd])):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def serve(self, answer):
+        sock = socket.socket(socket.AF_UNIX)
+        sock.bind(f"{self.dir}/rt/{self.pid}.sock")
+        sock.listen()
+        self.addCleanup(sock.close)
+
+        def loop():
+            while True:
+                try:
+                    c, _ = sock.accept()
+                except OSError:
+                    return
+                c.sendall(json.dumps(answer).encode())
+                c.close()
+        threading.Thread(target=loop, daemon=True).start()
+
+    def answer(self, **extra):
+        def t(pid):
+            return {"type": "Terminal", "pid": pid, "cwd": "/", "profile": "default", "title": ""}
+        w = dict(window(split(t(10), t(20)), name="w"), auto_name="", zoomed=False, **extra)
+        return {"protocol": 1, "pid": self.pid, "windows": [w]}
+
+    def test_links_by_pid(self):
+        self.serve(self.answer())
+        store = S.Store()
+        self.assertEqual(capture.save(store), (True, [], []))
+        one, two = [t for *_, t in S.all_terminals(store.load()[0])]
+        self.assertEqual(one["programs"], {"claude": claude(A, "/c")})
+        tmux = two["programs"].pop("tmux")
+        self.assertEqual(two["programs"], {"claude": claude(B, "/c")})
+        self.assertEqual([(w["index"], w["name"]) for w in tmux["windows"]], [(0, ""), (4, "my win")])
+        self.assertEqual(tmux["windows"][0]["panes"], [{"active": True, "shown": True}])
+        self.assertEqual(tmux["windows"][1]["panes"],
+                         [{"active": True, "cwd": "/cwd41", "programs": {"claude": claude(C, "/c")}}])
+        self.assertEqual((one["cwd"], two["cwd"]), ("/cwd11", "/cwd31"))
+
+    def test_reused_pid_is_not_claude(self):
+        self.procs[11]["start"] = "999"
+        self.serve(self.answer())
+        one = [t for *_, t in S.all_terminals(capture.capture())][0]
+        self.assertNotIn("claude", one["programs"])
+
+    def test_missing_plugin_keeps_old_save(self):
+        store = S.Store()
+        old = state(window(term()))
+        store.write(old, None, "x")
+        for partial in (False, True):
+            ok, problems, _ = capture.save(store, partial)
+            self.assertTrue(not ok and problems)
+        self.assertEqual(store.load()[0], old)
+
+    def run_auto(self, store):
+        return autosave.run(store)
+
+    def test_autosave_writes_only_changes(self):
+        self.serve(self.answer())
+        store = S.Store()
+        self.assertTrue(self.run_auto(store)[0])
+        self.assertEqual(self.run_auto(store), (False, "沒有變動"))
+        # another tmux pane is shown, sizes differ: still the same workspace
+        self.rows["list-panes"] = ["$1 @1 0 0 1 30 /dev/pts/3 1 aaaa,90x30,0,0,0 bash",
+                                   "$1 @2 4 1 1 40 /dev/pts/4 0 bbbb,90x30,0,0,1 my win"]
+        self.assertEqual(self.run_auto(store), (False, "沒有變動"))
+        self.rows["list-panes"].pop(0)
+        self.assertTrue(self.run_auto(store)[0])
+
+    def test_reboot_holds_autosave(self):
+        self.serve(self.answer())
+        store = S.Store()
+        old = dict(state(window(term(), name="old")), boot_id="earlier", saved_at="2026-01-01T00:00:00")
+        store.write(old, None, "x")
+        for _ in range(3):
+            self.assertFalse(self.run_auto(store)[0])
+        self.assertEqual(store.load()[0], old)
+        snaps = store.snapshots()
+        self.assertEqual([(s["kind"], s["state"]) for s in snaps], [("reboot", old)])
+        autosave.release(store, settle=True)
+        self.assertFalse(self.run_auto(store)[0])
+        autosave.release(store)
+        self.assertTrue(self.run_auto(store)[0])
+
+    def test_manual_save_after_reboot_keeps_named_snapshot(self):
+        self.serve(self.answer())
+        store = S.Store()
+        store.write(dict(state(window(term())), boot_id="earlier"), None, "x")
+        self.assertTrue(capture.save(store)[0])
+        self.assertIn("reboot", [s["kind"] for s in store.snapshots()])
+        self.assertIsNone(autosave.hold_reason(store, store.load()[0]))
+
+    def test_edits_pause_autosave_but_names_do_not(self):
+        store = S.Store()
+        old = state(window(term()))
+        named = state(window(term(command={"line": "make"}), name="x"))
+        autosave.note_edit(store, old, named)
+        self.assertIsNone(autosave.hold_reason(store, dict(named, boot_id=capture.boot_id())))
+        autosave.note_edit(store, old, state(window(term("/usr"))))
+        self.assertTrue(autosave.hold_reason(store, dict(named, boot_id=capture.boot_id())))
+
+    def test_zoomed_window_needs_consent(self):
+        answer = self.answer()
+        answer["windows"][0]["zoomed"] = True
+        self.serve(answer)
+        store = S.Store()
+        self.assertFalse(capture.save(store)[0])
+        self.assertTrue(capture.save(store, partial=True)[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
