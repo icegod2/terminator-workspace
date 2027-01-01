@@ -32,6 +32,9 @@ def setUpModule():
     unittest.addModuleCleanup(env.stop)
     from tws import ui as module
     ui, Gtk = module, module.Gtk
+    shown = module.Gdk.Display.get_default()
+    if not shown or shown.get_name() != screen.name:  # never open test windows on the real desktop
+        raise RuntimeError(f"GTK is connected to {shown and shown.get_name()}, not to {screen.name}")
     Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
     loop = Loop()
     unittest.addModuleCleanup(loop.stop)

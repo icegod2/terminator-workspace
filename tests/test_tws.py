@@ -357,6 +357,12 @@ class Config(unittest.TestCase):
 
 
 class Desktop(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # GDK connects when it is imported, and test_ui needs it on another screen
+        with mock.patch.dict(os.environ, DISPLAY="", WAYLAND_DISPLAY="", GDK_BACKEND="x11"):
+            from tws import desktop  # noqa: F401
+
     def test_areas(self):
         from tws import desktop
         self.assertEqual(desktop.halves((1920, 27, 1920, 1053)),

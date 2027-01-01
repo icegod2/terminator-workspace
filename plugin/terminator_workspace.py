@@ -85,7 +85,7 @@ def describe_window(window):
             "position": list(window.get_position()),
             "maximised": bool(window.ismaximised), "active_tab": active,
             # While one terminal is zoomed its siblings are not in the tree
-            "zoomed": bool(window.is_zoomed()),
+            "zoomed": bool(window.get_property("term_zoomed")),
             "xid": xid(window),
             "tabs": [t for t in tabs if t["layout"]]}
 
