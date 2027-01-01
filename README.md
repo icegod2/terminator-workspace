@@ -35,7 +35,7 @@ wsdash list --auto           # 自動儲存的內容；重開機後為重開機�
 wsdash restore --auto        # 還原自動儲存
 ```
 
-標題列左邊可切換兩種模式，每次啟動都是備份模式。備份模式下方有一行按鈕：儲存現況、還原、快照，以及復原與套用編輯。
+標題列左邊可切換兩種模式，每次啟動都是備份模式。備份模式下方有一行按鈕：儲存現況、還原管理、快照管理，以及復原與套用編輯。
 
 ### 工作模式
 
@@ -61,6 +61,10 @@ dashboard 縮成螢幕左側的窄欄，列出執行中的視窗、tab 與窗格
 
 有視窗讀不到時（例如外掛未載入、窗格放大中），`save` 不會動原本的存檔，除非明確選擇只存一部分。
 
+### 設定
+
+標題列右邊的齒輪可選擇語言（中文、英文）與配色（磷光綠、琥珀、冰藍、霓虹紫、黑白），點選後立即生效並記住；也可查看版本，或執行 `wsdash --version`。語言也適用於 `wsdash` 指令的訊息。
+
 ## 手動存檔與自動儲存
 
 兩者是不同的檔案，互不影響：
@@ -82,7 +86,11 @@ dashboard 縮成螢幕左側的窄欄，列出執行中的視窗、tab 與窗格
 
 外掛在 Terminator 內讀取視窗結構與每個終端機的 PID，經由私有的 Unix socket 提供；它不接受任何指令。之後以 PID 與 tty 對應 tmux 及 Claude Code（`~/.claude/sessions`），不從畫面文字猜測。
 
-資料在 `~/.local/state/workspace-dashboard/`，只有自己可讀取：`current.json` 與 `saves/`（手動）、`active`（選取的是哪一份）、`auto.json`（自動）、`snapshots/`、`run/`（還原時產生的設定與腳本，Terminator 結束後會清掉）。
+資料在 `~/.local/state/workspace-dashboard/`，只有自己可讀取：`current.json` 與 `saves/`（手動）、`active`（選取的是哪一份）、`settings.json`（語言與配色）、`auto.json`（自動）、`snapshots/`、`run/`（還原時產生的設定與腳本，Terminator 結束後會清掉）。
+
+## 文字與版本
+
+程式裡的文字以中文撰寫並包在 `tr()` 裡，英文對照在 `wsdash/english.py`；漏翻時測試會失敗。配色在 `wsdash/theme.py` 的 `THEMES`，版本在 `wsdash/__init__.py`。
 
 ## 支援其他程式
 

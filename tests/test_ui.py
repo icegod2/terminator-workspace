@@ -64,6 +64,8 @@ class FakeDesktop:
     def accompany(self):
         pass
 
+    own = None
+
     def leave(self, own=True):
         self.asked.append("leave" if own else "close")
 
@@ -463,7 +465,7 @@ class Working(Dashboard):
         self.list = self.window.work
 
     def enter(self):
-        self.press("工作")
+        self.press("工作模式")
         self.until(lambda: self.list.get_mapped(), "the list is shown")
 
     def selected(self):
@@ -482,7 +484,7 @@ class Working(Dashboard):
         self.becomes([], self.selected)
         self.assertEqual(len(self.shows), 1)
         self.assertTrue(loop.call(lambda: self.list.cards[1][0].get_style_context().has_class("current")))
-        self.press("備份")
+        self.press("備份模式")
         self.becomes("leave", lambda: self.asked[-1])
         self.becomes(True, self.left.get_mapped)
         self.assertTrue(loop.call(self.window.save_button.get_mapped))
@@ -496,7 +498,7 @@ class Working(Dashboard):
         self.assertGreater(self.place(w.save_button)[1], self.place(w.backup_mode)[1] + 20)
         self.enter()
         self.becomes({False}, shown)
-        self.press("備份")
+        self.press("備份模式")
         self.becomes({True}, shown)
 
     def test_edits_are_kept(self):
@@ -506,7 +508,7 @@ class Working(Dashboard):
         self.becomes("● 未套用", self.window.header.get_custom_title().get_text)
         self.assertEqual(loop.call(self.window.get_title), "Workspace Dashboard")
         time.sleep(0.4)
-        self.press("備份")
+        self.press("備份模式")
         self.becomes(["t2", "t3"], lambda: self.outline()[1][1])
         self.press("套用編輯")
         self.until(lambda: len(self.disk()[1]["tabs"]) == 2, "it is written")
@@ -570,6 +572,66 @@ class Working(Dashboard):
         self.enter()
         loop.call(self.window.close)
         self.until(lambda: self.asked[-1] == "close", "windows are put back")
+
+
+class Preferences(Dashboard):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(self.defaults)
+
+    def defaults(self):
+        ui.settings.values.update(ui.settings.DEFAULTS)
+        ui.settings._use()
+        loop.call(app.paint)
+
+    def choose_language(self, key):
+        before = self.window
+        self.click(before.settings_button)
+        self.click(self.dialog(ui.PreferencesDialog).languages[key])
+        self.until(lambda: app.get_active_window() not in (None, before)
+                   and isinstance(app.get_active_window(), ui.Dashboard), "there is a new window")
+        self.window = loop.call(app.get_active_window)
+        self.left, self.right = self.window.saved_view, self.window.live_view
+        self.until(lambda: len(self.right.cards) == len(self.live), "running windows are shown")
+        self.assertTrue(before.stop.is_set())
+
+    def test_colors_and_about(self):
+        self.click(self.window.settings_button)
+        dialog = self.dialog(ui.PreferencesDialog)
+        self.widget(dialog, label="版本 " + ui.__version__)
+        color = lambda: self.left.titles[0].get_style_context().get_color(Gtk.StateFlags.NORMAL).to_string()
+        before = loop.call(color)
+        self.click(dialog.themes["blue"])
+        self.becomes("rgb(255,209,102)", color)  # at once, behind the dialog
+        self.assertNotEqual(before, "rgb(255,209,102)")
+        self.press("關閉", dialog)
+        self.closed(dialog)
+        with open(os.path.join(os.path.dirname(self.path), "settings.json")) as f:
+            self.assertEqual(json.load(f), {"language": "zh", "theme": "blue"})
+
+    def test_language_keeps_edits(self):
+        self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(0)))
+        self.becomes(True, lambda: self.window.dirty)
+        self.choose_language("en")
+        self.becomes(["two", "three"], lambda: [n for n, _ in self.outline()])
+        self.assertEqual(len(self.disk()), 3)
+        self.press("Apply edits")
+        self.until(lambda: len(self.disk()) == 2, "it is written")
+        self.choose_language("zh")
+        self.widget(self.window, label="套用編輯")
+
+    def test_language_in_the_work_mode(self):
+        self.press("工作模式")
+        self.until(self.window.work.get_mapped, "the list is shown")
+        self.click(self.window.work.cards[1][2])
+        self.becomes(("bring", 101), lambda: self.asked[-1])
+        narrow = loop.call(lambda: self.window.get_preferred_width()[0])
+        self.choose_language("en")
+        self.becomes(["enter", ("bring", 101), "close", "enter", ("bring", 101)], lambda: self.asked)
+        self.until(self.window.work.get_mapped, "the list is shown again")
+        self.widget(self.window, label="Background tmux")
+        self.assertLessEqual(narrow, ui.desktop.WIDTH)  # or it would cover a part of the window beside it
+        self.assertLessEqual(loop.call(lambda: self.window.get_preferred_width()[0]), ui.desktop.WIDTH)
 
 
 class Dragging(Dashboard):
@@ -732,7 +794,7 @@ class Saving(Dashboard):
         self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(0)))
         self.press("套用編輯")
         self.until(lambda: len(self.disk()) == 2, "it is written")
-        self.press("快照…")
+        self.press("快照管理")
         dialog = self.dialog(ui.SnapshotDialog)
         self.click(loop.call(lambda: dialog.list.get_row_at_index(0)))
         self.press("加為新的手動存檔", dialog)
@@ -742,7 +804,7 @@ class Saving(Dashboard):
 
     def test_restore_only_what_is_chosen(self):
         with mock.patch.object(ui.restore, "launch") as launch:
-            self.press("還原…")
+            self.press("還原管理")
             dialog = self.dialog(ui.RestoreDialog)
             self.click(dialog.heads[0])  # counts although the next click follows at once
             self.press("開啟選取的視窗", dialog)
@@ -751,7 +813,7 @@ class Saving(Dashboard):
         self.assertEqual([w["label"] for w in launch.call_args[0][0]], ["two", "three"])
 
     def test_restore_list_is_folded(self):
-        self.press("還原…")
+        self.press("還原管理")
         dialog = self.dialog(ui.RestoreDialog)
         opened = lambda: [d.get_mapped() for d in dialog.details]
         ok = lambda: dialog.get_widget_for_response(Gtk.ResponseType.OK).get_sensitive()
@@ -789,7 +851,7 @@ class Saving(Dashboard):
         self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(0)))
         self.press("套用編輯")
         self.until(lambda: len(self.disk()) == 2, "it is written")
-        self.press("快照…")
+        self.press("快照管理")
         dialog = self.dialog(ui.SnapshotDialog)
         self.click(loop.call(lambda: dialog.list.get_row_at_index(0)))
         self.press("取代目前的存檔", dialog)

@@ -9,6 +9,7 @@ import re
 import time
 
 from .capture import boot_id, capture, new_state
+from .i18n import noop, tr
 from .store import Invalid, carry_over, private_dir, write_private
 
 # Restored terminals need a moment before they show what they will run
@@ -102,31 +103,31 @@ def sources(store):
     found, others = [], []
     for s in store.saves():
         if s["key"] != store.active and s["windows"]:
-            others.append(("save:" + s["key"], f"手動存檔「{s['title']}」",
+            others.append(("save:" + s["key"], tr("手動存檔「{}」", s["title"]),
                            lambda key=s["key"]: store.load(key=key)[0]))
     for key, label, load in (
-            ("manual", f"手動存檔「{store.title()}」", lambda: store.load()[0]), *others,
-            ("reboot", "重開機前的自動儲存", lambda: before_reboot(store)),
-            ("auto", "最近的自動儲存", lambda: store.load(auto=True)[0])):
+            ("manual", tr("手動存檔「{}」", store.title()), lambda: store.load()[0]), *others,
+            ("reboot", tr("重開機前的自動儲存"), lambda: before_reboot(store)),
+            ("auto", tr("最近的自動儲存"), lambda: store.load(auto=True)[0])):
         try:
             state = load()
         except (Invalid, OSError):
             continue
         if state and state["windows"] and not (key == "auto" and from_earlier_boot(state)):
             when = str(state.get("saved_at", ""))[:16].replace("T", " ")
-            found.append((key, f"{label}（{when}，{len(state['windows'])} 個視窗）", state))
+            found.append((key, tr("{}（{}，{} 個視窗）", label, when, len(state["windows"])), state))
     return found
 
 
 def run(store):
     """One round. Returns (saved?, explanation)."""
     if time.time() < (read(store).get("not_before") or 0):
-        return False, "剛還原，稍後再存"
+        return False, noop("剛還原，稍後再存")
     found = capture()
     if not found["windows"]:
-        return False, "沒有可讀取的 Terminator 視窗"
+        return False, noop("沒有可讀取的 Terminator 視窗")
     if found["problems"]:
-        return False, "未儲存：" + "；".join(found["problems"])
+        return False, tr("未儲存：") + tr("；").join(found["problems"])
     state = new_state(found["windows"])
     try:  # names and commands that only the user's save knows
         manual, _ = store.load()
@@ -140,19 +141,19 @@ def run(store):
         os.replace(store.auto_path, store.auto_path + ".damaged")
         old = None
     if old and from_earlier_boot(old):
-        path = store.write_auto(state, old, "reboot", "重開機前的自動儲存")
+        path = store.write_auto(state, old, "reboot", noop("重開機前的自動儲存"))
         update(store, rotated_boot=boot_id(), rotated_path=path)
     elif old and fingerprint(old) == fingerprint(state):
-        return False, "沒有變動"
+        return False, noop("沒有變動")
     else:
-        store.write_auto(state, old, "auto", "自動儲存")
-    return True, "已儲存"
+        store.write_auto(state, old, "auto", noop("自動儲存"))
+    return True, noop("已儲存")
 
 
 def run_and_record(store):
     try:
         saved, text = run(store)
     except Exception as e:
-        saved, text = False, f"未儲存：{e or type(e).__name__}"
+        saved, text = False, tr("未儲存：{}", e or type(e).__name__)
     update(store, last_run=time.time(), last_result=text)
     return saved, text

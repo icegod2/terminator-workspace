@@ -10,12 +10,13 @@ import re
 import tempfile
 import time
 
+from .i18n import noop, tr
 from .providers import BY_KEY, validate_programs
 
 # Each kind of snapshot has its own allowance, so that autosaves never push out
 # what the user saved. Snapshots named by the user are kept for good.
 KEEP = {"": 50, "auto": 50, "reboot": 10}
-FIRST_TITLE = "手動存檔"  # of a save that was never given a name
+FIRST_TITLE = noop("手動存檔")  # of a save that was never given a name
 
 
 class Conflict(Exception):
@@ -52,12 +53,12 @@ def all_terminals(state):
 
 
 def window_label(w):
-    return w.get("name") or w.get("auto_name") or "(未命名視窗)"
+    return w.get("name") or w.get("auto_name") or tr("(未命名視窗)")
 
 
 def tab_label(t, index=None):
     return t.get("name") or t.get("auto_name") or (
-        f"Tab {index + 1}" if index is not None else "(未命名 tab)")
+        f"Tab {index + 1}" if index is not None else tr("(未命名 tab)"))
 
 
 def inner_panes(term):
@@ -91,32 +92,32 @@ def validate(state):
         return isinstance(value, str) and not any(ord(c) < 32 or ord(c) == 127 for c in value)
 
     def node(n):
-        need(isinstance(n, dict), "分割資料格式錯誤")
+        need(isinstance(n, dict), tr("分割資料格式錯誤"))
         if n.get("type") == "Terminal":
-            need(text(n.get("cwd")) and n["cwd"].startswith("/"), "目錄必須是絕對路徑")
-            need(isinstance(n.get("programs"), dict), "programs 格式錯誤")
+            need(text(n.get("cwd")) and n["cwd"].startswith("/"), tr("目錄必須是絕對路徑"))
+            need(isinstance(n.get("programs"), dict), tr("programs 格式錯誤"))
             error = validate_programs(n["programs"])
             need(not error, error)
         else:
-            need(n.get("type") in ("HPaned", "VPaned"), f"未知的類型 {n.get('type')}")
-            need(isinstance(n.get("ratio"), (int, float)) and 0 <= n["ratio"] <= 1, "分割比例錯誤")
+            need(n.get("type") in ("HPaned", "VPaned"), tr("未知的類型 {}", n.get("type")))
+            need(isinstance(n.get("ratio"), (int, float)) and 0 <= n["ratio"] <= 1, tr("分割比例錯誤"))
             need(isinstance(n.get("children"), list) and len(n["children"]) == 2,
-                 "分割必須有兩個子項目")
+                 tr("分割必須有兩個子項目"))
             for c in n["children"]:
                 node(c)
 
-    need(isinstance(state, dict) and state.get("version") == 1, "不支援的存檔版本")
-    need(isinstance(state.get("windows"), list), "缺少 windows")
-    need(text(state.get("title", "")), "存檔名稱格式錯誤")
+    need(isinstance(state, dict) and state.get("version") == 1, tr("不支援的存檔版本"))
+    need(isinstance(state.get("windows"), list), tr("缺少 windows"))
+    need(text(state.get("title", "")), tr("存檔名稱格式錯誤"))
     for w in state["windows"]:
-        need(isinstance(w, dict) and text(w.get("name", "")), "視窗名稱格式錯誤")
+        need(isinstance(w, dict) and text(w.get("name", "")), tr("視窗名稱格式錯誤"))
         for key in ("size", "position"):
             value = w.get(key)
             need(value is None or (isinstance(value, list) and len(value) == 2
-                                   and all(isinstance(x, int) for x in value)), "視窗大小或位置格式錯誤")
-        need(isinstance(w.get("tabs"), list) and w["tabs"], "視窗沒有 tab")
+                                   and all(isinstance(x, int) for x in value)), tr("視窗大小或位置格式錯誤"))
+        need(isinstance(w.get("tabs"), list) and w["tabs"], tr("視窗沒有 tab"))
         for t in w["tabs"]:
-            need(isinstance(t, dict) and text(t.get("name", "")), "tab 名稱格式錯誤")
+            need(isinstance(t, dict) and text(t.get("name", "")), tr("tab 名稱格式錯誤"))
             node(t.get("layout"))
     return state
 
@@ -217,7 +218,7 @@ def carry_over(old, new):
                 news[j][3]["cwd"] = olds[i][3]["cwd"]
             carried.add((i, key))
 
-    for level, label in ((0, "視窗"), (1, "tab")):
+    for level, label in ((0, tr("視窗")), (1, "tab")):
         links = {}
         for i, j in pairs:
             links.setdefault(id(olds[i][level]), (olds[i][level], {}))[1][id(news[j][level])] = news[j][level]
@@ -232,15 +233,15 @@ def carry_over(old, new):
             n = next(iter(found.values())) if len(found) == 1 else None
             if n is None or targets.count(id(n)) != 1:
                 if not any(x[level].get("name") == o["name"] for x in news):
-                    remarks.append(f"{label}名稱「{o['name']}」沒有帶入新存檔")
+                    remarks.append(tr("{}名稱「{}」沒有帶入新存檔", label, o["name"]))
             elif not n.get("name"):
                 n["name"] = o["name"]
             elif n["name"] != o["name"]:
-                remarks.append(f"{label}名稱「{o['name']}」已由執行中的名稱「{n['name']}」取代")
+                remarks.append(tr("{}名稱「{}」已由執行中的名稱「{}」取代", label, o["name"], n["name"]))
     for i, (w, t, _, term) in enumerate(olds):
         if "command" in term["programs"] and (i, "command") not in carried:
-            remarks.append(f"{window_label(w)} / {tab_label(t)} 的自訂指令沒有帶入新存檔："
-                           f"{BY_KEY['command'].describe(term['programs']['command'])}")
+            remarks.append(tr("{} / {} 的自訂指令沒有帶入新存檔：{}", window_label(w), tab_label(t),
+                              BY_KEY["command"].describe(term["programs"]["command"])))
     return remarks
 
 
@@ -277,9 +278,9 @@ def outline(state):
     """Readable lines that describe a state, for comparing two of them."""
     lines = []
     for n, w in enumerate(state["windows"], 1):
-        lines.append(f"視窗 {n}: {w.get('name') or '(未命名)'}")
+        lines.append(tr("視窗 {}: {}", n, w.get("name") or tr("(未命名)")))
         for i, t in enumerate(w["tabs"], 1):
-            lines.append(f"  tab {i}: {t.get('name') or '(未命名)'}")
+            lines.append(f"  tab {i}: {t.get('name') or tr('(未命名)')}")
 
             def walk(node, indent):
                 if node["type"] == "Terminal":
@@ -293,8 +294,8 @@ def outline(state):
                             if key == "claude":
                                 lines.append(f"{indent}    session {data['session_id']}")
                 else:
-                    side = "左右" if node["type"] == "HPaned" else "上下"
-                    lines.append(f"{indent}{side}分割 {node['ratio']:.0%}")
+                    side = tr("左右") if node["type"] == "HPaned" else tr("上下")
+                    lines.append(tr("{}{}分割 {:.0%}", indent, side, node["ratio"]))
                     for c in node["children"]:
                         walk(c, indent + "  ")
             walk(t["layout"], "    ")
@@ -391,12 +392,12 @@ class Store:
             with open(path, encoding="utf-8") as f:
                 state = validate(json.load(f))
         except (ValueError, Invalid):
-            return {"key": key, "title": "（已損壞）", "saved_at": "", "windows": None}
-        return {"key": key, "title": state.get("title") or FIRST_TITLE,
+            return {"key": key, "title": tr("（已損壞）"), "saved_at": "", "windows": None}
+        return {"key": key, "title": state.get("title") or tr(FIRST_TITLE),
                 "saved_at": str(state.get("saved_at", "")), "windows": len(state["windows"])}
 
     def title(self):
-        return next((s["title"] for s in self.saves() if s["key"] == self.active), FIRST_TITLE)
+        return next((s["title"] for s in self.saves() if s["key"] == self.active), tr(FIRST_TITLE))
 
     def find(self, title):
         return next((s["key"] for s in self.saves() if s["title"] == title), None)
@@ -410,7 +411,7 @@ class Store:
 
     def switch(self, key):
         if not os.path.exists(self._file(key)):
-            raise Invalid("這份存檔已經不在了")
+            raise Invalid(tr("這份存檔已經不在了"))
         self.active = key
         write_private(os.path.join(self.folder, "active"), key + "\n")
 
@@ -420,7 +421,7 @@ class Store:
         validate(state)
         with self._locked():
             if self.find(title):
-                raise Invalid(f"已經有一份存檔叫「{title}」")
+                raise Invalid(tr("已經有一份存檔叫「{}」", title))
             first = not self.saves()
             key = self.FIRST if first else time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() % 10**9:09d}"
             write_private(self._file(key), dumps(state))
@@ -430,10 +431,10 @@ class Store:
     def rename(self, title):
         with self._locked():
             if self.find(title) not in (None, self.active):
-                raise Invalid(f"已經有一份存檔叫「{title}」")
+                raise Invalid(tr("已經有一份存檔叫「{}」", title))
             state, _ = self.load()
             if state is None:
-                raise Invalid("目前沒有存檔")
+                raise Invalid(tr("目前沒有存檔"))
             state["title"] = title
             write_private(self.path, dumps(validate(state)))
 
@@ -443,7 +444,7 @@ class Store:
             data, _ = self._read(self.path)
             if data is not None:
                 try:
-                    self._snapshot(validate(json.loads(data)), "刪除前")
+                    self._snapshot(validate(json.loads(data)), noop("刪除前"))
                     os.unlink(self.path)
                 except (ValueError, Invalid):  # cannot be read: at least do not lose it
                     os.replace(self.path, self.path + ".damaged")
@@ -476,7 +477,7 @@ class Store:
         try:
             return validate(json.loads(data)), digest
         except ValueError as e:
-            raise Invalid(f"存檔不是有效的 JSON：{e}")
+            raise Invalid(tr("存檔不是有效的 JSON：{}", e))
 
     def write(self, state, expected, reason):
         """Store a state for the user, keeping the previous one as a snapshot.
@@ -487,7 +488,7 @@ class Store:
         with self._locked():
             data, digest = self._read(self.path)
             if digest != expected:
-                raise Conflict("存檔已被其他程式更新")
+                raise Conflict(tr("存檔已被其他程式更新"))
             if data is not None:
                 old = json.loads(data)
                 self._snapshot(old, f"{reason}前")
@@ -522,8 +523,8 @@ class Store:
     def snapshot(self, name):
         state, _ = self.load()
         if state is None:
-            raise Invalid("目前沒有存檔")
-        return self._snapshot(state, "手動建立", name)
+            raise Invalid(tr("目前沒有存檔"))
+        return self._snapshot(state, noop("手動建立"), name)
 
     def snapshots(self):
         """Newest first; damaged files are left out."""

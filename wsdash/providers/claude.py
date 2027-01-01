@@ -3,6 +3,7 @@ import json
 import os
 import re
 
+from ..i18n import noop, tr
 from . import Field, Provider, Status
 
 UUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -84,7 +85,7 @@ def choices(ctx):
     infos = sorted(((ctx.data["claude"] or {}).get("transcripts") or {}).values(),
                    key=lambda i: -i["mtime"])
     return [({"session_id": i["session_id"], "cwd": i["cwd"]},
-             f"{strftime('%m/%d %H:%M', localtime(i['mtime']))}  {i['title'] or '（未命名）'}"
+             f"{strftime('%m/%d %H:%M', localtime(i['mtime']))}  {i['title'] or tr('（未命名）')}"
              f"  —  {i['cwd']}") for i in infos if i["cwd"]]
 
 
@@ -94,7 +95,7 @@ class Claude(Provider):
     icon = "✳"
     group = "main"
     fields = (Field("session_id", "Claude session", "session id", choices),
-              Field("cwd", "對話目錄", "claude --resume 必須在原本的目錄執行"))
+              Field("cwd", noop("對話目錄"), noop("claude --resume 必須在原本的目錄執行")))
 
     def collect(self, procs):
         return {"live": live_sessions(procs), "transcripts": transcripts()}
@@ -103,7 +104,7 @@ class Claude(Provider):
         found = [c for c in (ctx.data["claude"] or {}).get("live", [])
                  if c["tty"] == term["tty"] and c["session_id"] and c["cwd"]]
         if len(found) > 1:
-            term["warnings"].append("同一個終端機有多個 Claude session，未記錄")
+            term["warnings"].append(tr("同一個終端機有多個 Claude session，未記錄"))
         return {"session_id": found[0]["session_id"], "cwd": found[0]["cwd"]} \
             if len(found) == 1 else None
 
@@ -122,21 +123,21 @@ class Claude(Provider):
     def status(self, data, ctx):
         found = ctx.data["claude"]
         if not found:
-            return Status("無法查詢", "bad")
+            return Status(tr("無法查詢"), "bad")
         for c in found["live"]:
             if c["session_id"] == data.get("session_id"):
-                return {"busy": Status("忙碌", "busy"), "idle": Status("閒置", "ok")}.get(
-                    c["status"], Status(f"執行中 {c['status']}".strip(), "ok"))
+                return {"busy": Status(tr("忙碌"), "busy"), "idle": Status(tr("閒置"), "ok")}.get(
+                    c["status"], Status(tr("執行中 {}", c["status"]).strip(), "ok"))
         if data.get("session_id") not in found["transcripts"]:
-            return Status("對話檔不存在", "bad")
-        return Status("未執行")
+            return Status(tr("對話檔不存在"), "bad")
+        return Status(tr("未執行"))
 
     def validate(self, data):
         # The id ends up in a shell command
         if not isinstance(data.get("session_id"), str) or not UUID.fullmatch(data["session_id"]):
-            return "session id 格式不正確"
+            return tr("session id 格式不正確")
         if not isinstance(data.get("cwd"), str) or not data["cwd"].startswith("/"):
-            return "對話目錄必須是絕對路徑"
+            return tr("對話目錄必須是絕對路徑")
         return None
 
     def identity(self, data):
@@ -145,10 +146,10 @@ class Claude(Provider):
     def launch(self, data, ctx):
         found = ctx.data["claude"]
         if not found:
-            return None, "無法確認 Claude 狀態，只開啟 shell"
+            return None, tr("無法確認 Claude 狀態，只開啟 shell")
         # Two processes must never write to the same conversation
         if any(c["session_id"] == data["session_id"] for c in found["live"]):
-            return None, "這個 Claude 對話已在別處開啟，只開啟 shell"
+            return None, tr("這個 Claude 對話已在別處開啟，只開啟 shell")
         if data["session_id"] not in found["transcripts"]:
-            return None, "Claude 對話檔不存在，只開啟 shell"
+            return None, tr("Claude 對話檔不存在，只開啟 shell")
         return f"claude --resume {data['session_id']}", None

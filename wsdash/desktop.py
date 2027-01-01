@@ -11,7 +11,9 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib  # noqa: E402
 
-WIDTH = 360  # of the list, in the work mode
+from .i18n import tr  # noqa: E402
+
+WIDTH = 420  # of the list, in the work mode
 Wnck = X11 = None
 
 
@@ -19,13 +21,13 @@ def unavailable():
     """Why windows cannot be moved here, or an empty text if they can."""
     global Wnck, X11
     if Gdk.Display.get_default().__class__.__name__ != "X11Display":
-        return "工作模式只支援 X11 桌面；登入時請選擇「Ubuntu on Xorg」"
+        return tr("工作模式只支援 X11 桌面；登入時請選擇「Ubuntu on Xorg」")
     try:
         gi.require_version("Wnck", "3.0")
         gi.require_version("GdkX11", "3.0")
         from gi.repository import GdkX11, Wnck as module
     except (ImportError, ValueError):
-        return "工作模式需要 gir1.2-wnck-3.0（sudo apt install gir1.2-wnck-3.0）"
+        return tr("工作模式需要 gir1.2-wnck-3.0（sudo apt install gir1.2-wnck-3.0）")
     Wnck, X11 = module, GdkX11
     return ""
 
@@ -118,7 +120,7 @@ class Desktop:
         is called with None, or with a text for the user."""
         w = self.windows().get(xid)
         if not w or not self.work_area:
-            done("找不到這個視窗，可能剛關閉")
+            done(tr("找不到這個視窗，可能剛關閉"))
             return
         self.turn += 1
         turn = self.turn

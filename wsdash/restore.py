@@ -10,6 +10,7 @@ from configobj import ConfigObj
 
 from . import procs as P
 from .capture import PROFILE_PREFIX
+from .i18n import tr
 from .providers import BY_KEY
 from .store import describe, private_dir, state_dir, tab_label, terminals, window_label, write_private
 
@@ -48,9 +49,9 @@ def plan(state, ctx, selected=None):
             line, note = BY_KEY[key].launch(data, ctx)
             if line and key == "claude":
                 if data["session_id"] in planned_claude:
-                    line, note = None, "同一個 Claude 對話已在前面的窗格開啟，只開啟 shell"
+                    line, note = None, tr("同一個 Claude 對話已在前面的窗格開啟，只開啟 shell")
                 elif not os.path.isdir(data["cwd"]):
-                    line, note = None, "Claude 對話目錄不存在，只開啟 shell"
+                    line, note = None, tr("Claude 對話目錄不存在，只開啟 shell")
                 planned_claude.add(data["session_id"])
             if note:
                 notes.append(note)
@@ -73,8 +74,8 @@ def plan(state, ctx, selected=None):
                 notes = []
                 run, show = program(p["programs"], notes)
                 if not os.path.isdir(p["cwd"]):
-                    notes.append("目錄不存在，改用家目錄")
-                step["notes"] += [f"tmux 窗格 {w['index']}.{n}：{x}" for x in notes]
+                    notes.append(tr("目錄不存在，改用家目錄"))
+                step["notes"] += [tr("tmux 窗格 {}.{}：{}", w["index"], n, x) for x in notes]
                 panes.append({"active": p["active"], "cwd": p["cwd"], "run": run, "show": show})
             windows.append(dict(w, panes=panes))
         return windows or [{"index": None, "name": "", "active": True, "layout": None,
@@ -93,10 +94,10 @@ def plan(state, ctx, selected=None):
                         "attach": False, "run": None, "show": None, "windows": []}
                 steps.append(step)
                 if not os.path.isdir(term["cwd"]):
-                    step["notes"].append("目錄不存在，改用家目錄")
+                    step["notes"].append(tr("目錄不存在，改用家目錄"))
                 if step["tmux"]:
                     if "tmux" in ctx.errors:
-                        step["notes"].append("無法查詢 tmux，只會接回或建立 session，不執行程式")
+                        step["notes"].append(tr("無法查詢 tmux，只會接回或建立 session，不執行程式"))
                         step["attach"] = True
                     elif step["tmux"] in live_tmux:
                         step["attach"] = True
@@ -118,20 +119,20 @@ def plan(state, ctx, selected=None):
 def action(step):
     """What a step will do, in words; several lines for a larger tmux session."""
     def runs(show, indent="  "):
-        return "執行 " + show.replace("\n", "\n" + indent)
+        return tr("執行 ") + show.replace("\n", "\n" + indent)
 
     if not step["tmux"]:
-        return runs(step["show"]) if step["show"] else "開啟 shell"
+        return runs(step["show"]) if step["show"] else tr("開啟 shell")
     if step["attach"]:
-        return f"接回 tmux「{step['tmux']}」"
+        return tr("接回 tmux「{}」", step["tmux"])
     panes = [(w, n, p) for w in step["windows"] for n, p in enumerate(w["panes"])]
-    text = f"重建 tmux「{step['tmux']}」"
+    text = tr("重建 tmux「{}」", step["tmux"])
     if len(panes) == 1:
         show = panes[0][2]["show"]
-        return text + (f"並{runs(show)}" if show else "")
-    lines = [f"{text}：{len(step['windows'])} 個 window、{len(panes)} 個窗格"]
+        return text + (tr("並{}", runs(show)) if show else "")
+    lines = [tr("{}：{} 個 window、{} 個窗格", text, len(step["windows"]), len(panes))]
     for w, n, p in panes:
-        lines.append(f"  {w['index']}.{n} {p['cwd']}：" + (runs(p["show"], "      ") if p["show"] else "shell"))
+        lines.append(tr("  {}.{} {}：", w["index"], n, p["cwd"]) + (runs(p["show"], "      ") if p["show"] else "shell"))
     return "\n".join(lines)
 
 
@@ -297,10 +298,10 @@ def remove_old_runs(root):
 def launch(planned):
     """Open the planned windows. Returns the pid of the new Terminator."""
     if not planned:
-        raise RuntimeError("沒有選擇任何視窗")
+        raise RuntimeError(tr("沒有選擇任何視窗"))
     program = shutil.which("terminator")
     if not program:
-        raise RuntimeError("找不到 terminator")
+        raise RuntimeError(tr("找不到 terminator"))
     root = private_dir(os.path.join(state_dir(), "run"))
     remove_old_runs(root)
     folder = private_dir(os.path.join(root, f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**6}"))
@@ -321,4 +322,4 @@ def launch(planned):
     except subprocess.TimeoutExpired:
         return proc.pid
     with open(os.path.join(folder, "terminator.log")) as log:
-        raise RuntimeError(f"Terminator 啟動後隨即結束（代碼 {code}）：{log.read()[-800:]}")
+        raise RuntimeError(tr("Terminator 啟動後隨即結束（代碼 {}）：{}", code, log.read()[-800:]))

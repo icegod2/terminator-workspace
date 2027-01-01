@@ -9,6 +9,7 @@ import socket
 import time
 
 from . import procs as P
+from .i18n import noop, tr
 from .providers import BY_KEY, PROVIDERS, Context
 from .store import terminals
 
@@ -35,7 +36,7 @@ def ask(path, timeout=3.0):
     if answer.get("error"):
         raise RuntimeError(answer["error"])
     if answer.get("protocol") != 1:
-        raise RuntimeError("外掛版本不符，請重新執行 install.sh")
+        raise RuntimeError(tr("外掛版本不符，請重新執行 install.sh"))
     return answer
 
 
@@ -118,7 +119,7 @@ def capture():
     ctx = Context(procs)
     windows, keys, places, partial, problems, warnings = [], [], [], set(), [], []
     for name, error in ctx.errors.items():
-        problems.append(f"無法讀取 {name}：{error}")
+        problems.append(tr("無法讀取 {}：{}", name, error))
     answered = set()
     for path in sorted(glob.glob(os.path.join(glob.escape(runtime_dir()), "*.sock"))):
         stem = os.path.basename(path)[:-5]
@@ -129,7 +130,7 @@ def capture():
         except ConnectionRefusedError:
             continue
         except (OSError, ValueError, RuntimeError) as e:
-            problems.append(f"Terminator（PID {stem}）沒有正確回應：{e}")
+            problems.append(tr("Terminator（PID {}）沒有正確回應：{}", stem, e))
             answered.add(int(stem))
             continue
         answered.add(answer["pid"])
@@ -137,8 +138,7 @@ def capture():
             key = next(t["pid"] for _, t in terminals(win["tabs"][0]["layout"]))
             if win.pop("zoomed", False):
                 partial.add(key)
-                problems.append(f"視窗「{win['name'] or win['auto_name']}」有放大中的窗格，"
-                                "看不到其他窗格；請先還原大小")
+                problems.append(tr("視窗「{}」有放大中的窗格，看不到其他窗格；請先還原大小", win["name"] or win["auto_name"]))
             places.append({"terminator": answer["pid"], "xid": win.pop("xid", None),
                            "position": win.get("position"), "size": win.get("size"),
                            "shells": [x["pid"] for t in win["tabs"] for _, x in terminals(t["layout"])]})
@@ -146,13 +146,14 @@ def capture():
             keys.append(key)
     for pid in P.terminators(procs):
         if pid not in answered:
-            problems.append(f"Terminator（PID {pid}）尚未載入外掛；請在其中開一個新分頁或分割，若仍無效再重新開啟")
+            problems.append(tr("Terminator（PID {}）尚未載入外掛；請在其中開一個新分頁或分割，若仍無效再重新開啟", pid))
     for w in windows:
         for t in w["tabs"]:
             for _, term in terminals(t["layout"]):
                 for text in enrich(term, ctx):
-                    warnings.append(f"{w['name'] or w['auto_name']} / "
-                                    f"{t['name'] or t['auto_name'] or '(未命名)'}：{text}")
+                    warnings.append(tr(
+                        "{} / {}：{}", w["name"] or w["auto_name"],
+                        t["name"] or t["auto_name"] or tr("(未命名)"), text))
     return {"windows": windows, "keys": keys, "places": places, "partial": partial,
             "problems": problems, "warnings": warnings, "ctx": ctx}
 
@@ -169,7 +170,7 @@ def save(store, partial=False, title=None):
     found = capture()
     problems, warnings = found["problems"], found["warnings"]
     if not found["windows"]:
-        return False, problems + ["沒有讀到任何 Terminator 視窗，保留原本的存檔"], warnings
+        return False, problems + [tr("沒有讀到任何 Terminator 視窗，保留原本的存檔")], warnings
     if problems and not partial:
         return False, problems, warnings
     state = new_state(found["windows"])
@@ -179,5 +180,5 @@ def save(store, partial=False, title=None):
     if title:
         store.create(state, title)
     else:
-        store.write(state, digest, "儲存現況")
+        store.write(state, digest, noop("儲存現況"))
     return True, problems, warnings

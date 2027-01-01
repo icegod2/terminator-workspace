@@ -3,6 +3,7 @@
 To support another program, write a module with a Provider subclass and add it
 to PROVIDERS. A provider owns the entry `programs[key]` of a saved terminal.
 """
+from ..i18n import tr
 
 
 class Status:
@@ -17,8 +18,16 @@ class Field:
     offer (value dict, label) pairs."""
 
     def __init__(self, key, label, hint="", choices=None, many=False):
-        self.key, self.label, self.hint, self.choices = key, label, hint, choices
+        self.key, self._label, self._hint, self.choices = key, label, hint, choices
         self.many = many
+
+    @property
+    def label(self):  # not before it is shown: the language may change
+        return tr(self._label)
+
+    @property
+    def hint(self):
+        return tr(self._hint)
 
     def empty(self):
         return [""] if self.many else ""
@@ -89,10 +98,10 @@ def validate_programs(programs):
     for key, data in programs.items():
         if key in BY_KEY:
             if not isinstance(data, dict):
-                return f"{BY_KEY[key].label}：格式錯誤"
+                return tr("{}：格式錯誤", BY_KEY[key].label)
             error = BY_KEY[key].validate(data)
             if error:
-                return f"{BY_KEY[key].label}：{error}"
+                return tr("{}：{}", BY_KEY[key].label, error)
     return None
 
 

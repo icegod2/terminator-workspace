@@ -1,3 +1,5 @@
+import ast
+import glob
 import json
 import os
 import pty
@@ -5,6 +7,7 @@ import re
 import select
 import shlex
 import socket
+import string
 import subprocess
 import sys
 import tempfile
@@ -17,7 +20,8 @@ from configobj import ConfigObj
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from wsdash import autosave, capture, procs, restore, store as S  # noqa: E402
+from wsdash import autosave, capture, i18n, procs, restore, settings, store as S, theme  # noqa: E402
+from wsdash.english import ENGLISH  # noqa: E402
 from wsdash.providers import BY_KEY  # noqa: E402
 
 A = "b049e040-0983-4626-a34e-8a628aa136b8"
@@ -354,7 +358,7 @@ class Desktop(unittest.TestCase):
     def test_areas(self):
         from wsdash import desktop
         self.assertEqual(desktop.halves((1920, 27, 1920, 1053)),
-                         ((1920, 27, 360, 1053), (2280, 27, 1560, 1053)))
+                         ((1920, 27, 420, 1053), (2340, 27, 1500, 1053)))
         self.assertEqual(desktop.halves((0, 0, 600, 400))[0], (0, 0, 300, 400))
         area = (360, 27, 1560, 1053)
         self.assertTrue(desktop.near((360, 27, 1551, 1040), area))
@@ -372,6 +376,89 @@ class Desktop(unittest.TestCase):
         self.assertIsNone(choose(place, [b, b]))
         self.assertEqual(choose(dict(place, xid=1), [a, b]), 1)
         self.assertIsNone(choose(dict(place, xid=3), [a, b, other]))
+
+
+class Texts(unittest.TestCase):
+    HAN = re.compile(r"[\u3001-\u9fff\uff00-\uffef]")
+
+    def setUp(self):
+        self.addCleanup(i18n.set_language, "zh")
+
+    def test_everything_is_translated(self):
+        """Every Chinese text goes through tr() or noop() and is in english.py."""
+        used = set()
+        for path in glob.glob(ROOT + "/wsdash/**/*.py", recursive=True) + [ROOT + "/wsdash.py"]:
+            if path.endswith(("english.py", "i18n.py")):
+                continue
+            with open(path, encoding="utf-8") as f:
+                tree = ast.parse(f.read())
+            fine = set()
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Call) and getattr(n.func, "id", "") in ("tr", "noop") \
+                        and isinstance(n.args[0], ast.Constant):
+                    fine.add(id(n.args[0]))
+                    if n.func.id == "tr" or self.HAN.search(n.args[0].value):
+                        used.add(n.args[0].value)
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Constant) and isinstance(n.value, str) and self.HAN.search(n.value) \
+                        and id(n) not in fine:
+                    # A reason of a snapshot and a default are translated when shown
+                    self.assertIn(n.value, ("前", "快照", "修改"), f"{path}:{n.lineno}")
+        self.assertEqual(used - set(ENGLISH), set())
+
+    def test_translations_take_the_same_values(self):
+        fields = lambda text: sorted(f or str(i) for i, f in enumerate(
+            x[1] for x in string.Formatter().parse(text) if x[1] is not None))
+        for chinese, english in ENGLISH.items():
+            for text in english if isinstance(english, tuple) else (english,):
+                self.assertEqual(fields(text), fields(chinese), chinese)
+                self.assertIsNone(self.HAN.search(text.replace("＋", "")), text)
+
+    def test_one_and_several(self):
+        self.assertEqual(i18n.tr("{} 個指令", 1), "1 個指令")
+        i18n.set_language("en")
+        self.assertEqual([i18n.tr("{} 個指令", n) for n in (1, 2)], ["1 command", "2 commands"])
+        self.assertEqual(i18n.tr("not known {}", 3), "not known 3")
+
+    def test_remote_message_survives_the_quotes(self):
+        from wsdash.providers.command import remote_shell
+        for language in i18n.LANGUAGES:
+            i18n.set_language(language)
+            # A computer without bash, as far as the script can tell
+            line = "PATH=/nonexistent SHELL=/bin/true /bin/" + remote_shell(["x"])
+            out = subprocess.run(["sh", "-c", line], capture_output=True, text=True).stdout
+            self.assertEqual(out.strip(), i18n.tr("wsdash: 遠端沒有 bash 或 base64，指令沒有執行"))
+
+
+class Settings(TempDirs):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(settings._use)
+        self.addCleanup(settings.values.update, settings.DEFAULTS)
+
+    def test_kept_and_checked(self):
+        settings.load()
+        self.assertEqual((i18n.current, theme.current), ("zh", "green"))
+        settings.change("language", "en")
+        settings.change("theme", "blue")
+        settings.values.update(settings.DEFAULTS)
+        settings.load()
+        self.assertEqual((i18n.current, theme.current), ("en", "blue"))
+        for text in ("{", "[]", '{"language": ["en"], "theme": "x"}'):
+            with open(self.dir + "/state/settings.json", "w") as f:
+                f.write(text)
+            settings.load()
+            self.assertEqual(settings.values, settings.DEFAULTS)
+
+    def test_colors_can_be_read(self):
+        def light(color):
+            parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            parts = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts]
+            return sum(a * b for a, b in zip(parts, (0.2126, 0.7152, 0.0722)))
+        for name, (_, colors) in theme.THEMES.items():
+            for key in ("text", "main", "dim", "accent", "info", "red"):
+                contrast = (light(colors[key]) + 0.05) / (light(colors["raised"]) + 0.05)
+                self.assertGreater(contrast, 4.5, f"{name} {key}")
 
 
 class Splits(unittest.TestCase):
