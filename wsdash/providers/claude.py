@@ -91,6 +91,7 @@ def choices(ctx):
 class Claude(Provider):
     key = "claude"
     label = "Claude"
+    icon = "✳"
     group = "main"
     fields = (Field("session_id", "Claude session", "session id", choices),
               Field("cwd", "對話目錄", "claude --resume 必須在原本的目錄執行"))
@@ -114,9 +115,9 @@ class Claude(Provider):
         info = found["transcripts"].get(data.get("session_id"))
         return info["title"] if info else ""
 
-    def describe(self, data, ctx=None):
+    def title(self, data, ctx=None):
         name = self.name(data, ctx) if ctx else ""
-        return f"Claude: {name or str(data.get('session_id', '?'))[:8]}"
+        return f"{name or str(data.get('session_id', '?'))[:8]}"
 
     def status(self, data, ctx):
         found = ctx.data["claude"]
@@ -124,7 +125,8 @@ class Claude(Provider):
             return Status("無法查詢", "bad")
         for c in found["live"]:
             if c["session_id"] == data.get("session_id"):
-                return Status(f"執行中 {c['status']}".strip(), "ok")
+                return {"busy": Status("忙碌", "busy"), "idle": Status("閒置", "ok")}.get(
+                    c["status"], Status(f"執行中 {c['status']}".strip(), "ok"))
         if data.get("session_id") not in found["transcripts"]:
             return Status("對話檔不存在", "bad")
         return Status("未執行")

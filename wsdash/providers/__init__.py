@@ -6,7 +6,7 @@ to PROVIDERS. A provider owns the entry `programs[key]` of a saved terminal.
 
 
 class Status:
-    """A short remark shown next to an entry. level: ok, off or bad."""
+    """A short remark shown next to an entry. level: ok, busy, off or bad."""
 
     def __init__(self, text, level="off"):
         self.text, self.level = text, level
@@ -22,6 +22,7 @@ class Field:
 class Provider:
     key = ""
     label = ""
+    icon = "❯"
     # Providers of one exclusive group replace each other in a terminal
     group = ""
     fields = ()
@@ -36,8 +37,13 @@ class Provider:
         term: pid, tty, cwd, foreground (argv), programs found so far."""
         return None
 
-    def describe(self, data, ctx=None):
+    def title(self, data, ctx=None):
+        """What tells this entry from others of its kind, for the dashboard."""
         return self.label
+
+    def describe(self, data, ctx=None):
+        """The same in running text, where no icon shows the kind."""
+        return f"{self.label}: {self.title(data, ctx)}"
 
     def status(self, data, ctx):
         """Status of a saved entry, compared with what runs now, or None."""

@@ -5,11 +5,15 @@ class Command(Provider):
     """Anything else: a command line the user typed for this terminal."""
     key = "command"
     label = "自訂指令"
+    icon = "$"
     group = "main"
     fields = (Field("line", "自訂指令", "還原時執行，例如 npm run dev"),)
 
+    def title(self, data, ctx=None):
+        return str(data.get("line", ""))
+
     def describe(self, data, ctx=None):
-        return f"$ {data.get('line', '')}"
+        return f"$ {self.title(data)}"
 
     def validate(self, data):
         line = data.get("line")

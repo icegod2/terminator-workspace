@@ -26,6 +26,7 @@ def run(*args):
 class Tmux(Provider):
     key = "tmux"
     label = "tmux"
+    icon = "▣"
     fields = (Field("session", "tmux session", "留空表示不使用 tmux",
                     lambda ctx: [({"session": s["name"]}, s["name"])
                                  for s in (ctx.data["tmux"] or {}).get("sessions", {}).values()]),)
@@ -93,11 +94,11 @@ class Tmux(Provider):
         term.update(shown)
         return {"session": session["name"], "windows": windows}
 
-    def describe(self, data, ctx=None):
+    def title(self, data, ctx=None):
         windows = data.get("windows") or []
         panes = sum(len(w["panes"]) for w in windows)
         size = f"（{len(windows)} 個 window、{panes} 個窗格）" if panes > 1 else ""
-        return f"tmux: {data.get('session', '?')}{size}"
+        return f"{data.get('session', '?')}{size}"
 
     def validate_windows(self, windows):
         """The saved structure ends up in shell scripts, so trust nothing."""
