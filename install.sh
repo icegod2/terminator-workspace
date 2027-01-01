@@ -2,6 +2,31 @@
 # Install the Terminator plugin, the wsdash command and a desktop entry.
 # Everything goes into the user's home; run it again after an update.
 set -e
+
+usage() {
+    cat <<'TEXT'
+用法：./install.sh [選項]
+
+  --autostart      登入桌面時自動開啟 dashboard，不詢問
+  --no-autostart   登入時不要自動開啟，不詢問
+  --plugin-only    只安裝 Terminator 外掛
+  -h, --help       顯示說明
+
+沒有指定時會詢問；無法詢問時（例如由腳本執行）維持原本的設定。
+TEXT
+}
+
+autostart=ask plugin_only=
+for arg in "$@"; do
+    case "$arg" in
+        --autostart) autostart=yes ;;
+        --no-autostart) autostart=no ;;
+        --plugin-only) plugin_only=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "錯誤：不認得的選項 $arg" >&2; usage >&2; exit 2 ;;
+    esac
+done
+
 here=$(dirname "$(readlink -f "$0")")
 config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/terminator"
 
@@ -42,11 +67,12 @@ for name in map(str, bus.list_names()):
         print("執行中的 Terminator 已重新載入設定；開一個新分頁或分割後，外掛就會啟動")
 PY
 
-if [ "$1" != "--plugin-only" ]; then
+if [ -z "$plugin_only" ]; then
     mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
     chmod +x "$here/wsdash.py"
     ln -sfn "$here/wsdash.py" "$HOME/.local/bin/wsdash"
-    cat > "$HOME/.local/share/applications/local.workspace.Dashboard.desktop" <<DESKTOP
+    entry="$HOME/.local/share/applications/local.workspace.Dashboard.desktop"
+    cat > "$entry" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Workspace Dashboard
@@ -82,4 +108,25 @@ UNIT
     systemctl --user daemon-reload
     systemctl --user enable --now wsdash-autosave.timer
     echo "已啟用自動儲存（每 5 分鐘，有變動才寫入）"
+
+    login="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/local.workspace.Dashboard.desktop"
+    if [ "$autostart" = ask ] && [ -t 0 ]; then
+        # Enter keeps what is set now
+        if [ -e "$login" ]; then current=yes hint="Y/n"; else current=no hint="y/N"; fi
+        read -r -p "登入桌面時自動開啟 dashboard？[$hint] " answer || answer=
+        case "$answer" in
+            [Yy]*) autostart=yes ;;
+            [Nn]*) autostart=no ;;
+            *) autostart=$current ;;
+        esac
+    fi
+    case "$autostart" in
+        yes)
+            mkdir -p "$(dirname "$login")"
+            cp "$entry" "$login"
+            echo "已設定登入時自動開啟（取消：./install.sh --no-autostart）" ;;
+        no)
+            rm -f "$login"
+            echo "登入時不會自動開啟（啟用：./install.sh --autostart）" ;;
+    esac
 fi

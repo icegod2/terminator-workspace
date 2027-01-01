@@ -15,6 +15,7 @@
 - Terminator 外掛 → `~/.config/terminator/plugins/`，並在 Terminator 設定的 `enabled_plugins` 啟用（原設定先備份成 `config.bak.<時間>`）
 - `wsdash` 指令 → `~/.local/bin/`
 - 應用程式選單的「Workspace Dashboard」
+- 登入桌面時自動開啟 dashboard（可選）→ `~/.config/autostart/`。安裝時會詢問，也可用 `--autostart` 或 `--no-autostart` 直接指定
 - 自動儲存排程 → `~/.config/systemd/user/wsdash-autosave.{service,timer}`
 
 執行中的 Terminator 開一個新分頁或分割後，外掛就會啟動。若 dashboard 仍顯示「尚未載入外掛」，請到 Terminator 的「偏好設定 → 外掛」勾選 `WorkspaceDashboard`，或重新開啟 Terminator。更新外掛後需要重新開啟 Terminator。
