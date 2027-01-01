@@ -640,11 +640,46 @@ class Saving(Dashboard):
         with mock.patch.object(ui.restore, "launch") as launch:
             self.press("還原…")
             dialog = self.dialog(ui.RestoreDialog)
-            self.click(self.widget(dialog, label="one"), dx=8)
+            self.click(dialog.heads[0])  # counts although the next click follows at once
             self.press("開啟選取的視窗", dialog)
             self.closed(dialog)
             self.until(lambda: launch.called, "it is started")
         self.assertEqual([w["label"] for w in launch.call_args[0][0]], ["two", "three"])
+
+    def test_restore_list_is_folded(self):
+        self.press("還原…")
+        dialog = self.dialog(ui.RestoreDialog)
+        opened = lambda: [d.get_mapped() for d in dialog.details]
+        ok = lambda: dialog.get_widget_for_response(Gtk.ResponseType.OK).get_sensitive()
+        self.becomes([False] * 3, opened)
+        self.click(dialog.heads[1])
+        chosen = lambda: {i for i, c in enumerate(dialog.checks) if c.get_active()}
+        self.becomes({0, 2}, chosen)  # one click chooses
+        self.assertEqual(self.stays(opened), [False] * 3)
+        self.click(dialog.heads[1])
+        self.becomes({0, 1, 2}, chosen)
+        changes = []
+        loop.call(lambda: dialog.checks[1].connect("toggled", lambda *_: changes.append(1)))
+        self.click(dialog.heads[1], 2)
+        self.becomes([False, True, False], opened)
+        self.click(dialog.heads[1], 2)  # at once
+        self.becomes([False] * 3, opened)
+        time.sleep(0.5)
+        self.assertEqual(changes, [])  # not even for a moment
+        self.click(self.tip("展開或收合細目", dialog))
+        self.becomes([True, False, False], opened)
+        self.press("全消", dialog)
+        self.becomes(set(), dialog.selected)
+        self.becomes(False, ok)
+        self.click(dialog.checks[2])
+        self.becomes({2}, dialog.selected)
+        self.becomes("已選 1 / 3 個視窗", dialog.count.get_text)
+        self.press("全選", dialog)
+        self.becomes({0, 1, 2}, dialog.selected)
+        self.becomes(True, ok)
+        self.assertEqual(loop.call(opened), [True, False, False])
+        self.press("取消", dialog)
+        self.closed(dialog)
 
     def test_go_back_to_a_snapshot(self):
         self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(0)))

@@ -875,6 +875,7 @@ class RestoreDialog(Gtk.Dialog):
         super().__init__(title="還原工作區", transient_for=parent, modal=True,
                          default_width=780, default_height=520)
         self.sources, self.ctx = {k: s for k, _, s in sources}, ctx
+        self.clicked = None  # (timer, check button) until a second click is ruled out
         self.add_buttons("取消", Gtk.ResponseType.CANCEL, "開啟選取的視窗", Gtk.ResponseType.OK)
         area = self.get_content_area()
         area.set_border_width(10)
@@ -884,6 +885,15 @@ class RestoreDialog(Gtk.Dialog):
         for k, text, _ in sources:
             self.combo.append(k, text)
         area.add(self.combo)
+        tools = box(False, 8)
+        self.all, self.none = Gtk.Button(label="全選"), Gtk.Button(label="全消")
+        self.all.connect("clicked", lambda *_: self.choose(True))
+        self.none.connect("clicked", lambda *_: self.choose(False))
+        self.count = label("", "dim")
+        for w in (self.all, self.none, self.count):
+            tools.pack_start(w, False, False, 0)
+        tools.pack_end(label("點一下選取，點兩下展開細目", "dim"), False, False, 0)
+        area.add(tools)
         self.content = box(spacing=10, border_width=6)
         area.pack_start(scrolled(self.content), True, True, 0)
         self.combo.connect("changed", lambda *_: self.fill())
@@ -895,29 +905,95 @@ class RestoreDialog(Gtk.Dialog):
         return self.sources[self.combo.get_active_id()]
 
     def fill(self):
+        self.settle_click()
         clear(self.content)
-        self.checks = []
+        self.checks, self.heads, self.details = [], [], []
         for w in restore.plan(self.state, self.ctx):
-            check = Gtk.CheckButton(label=w["label"], active=True)
-            check.connect("toggled", self.on_toggle)
-            self.checks.append(check)
-            self.content.add(check)
-            for t in w["tabs"]:
-                self.content.add(label(t["label"], "heading", margin_start=26))
-                for step in t["terminals"]:
-                    self.content.add(label(f"{restore.action(step)}\n{short(step['cwd'])}",
-                                           wrap=True, margin_start=42, selectable=True,
-                                           wrap_mode=Pango.WrapMode.WORD_CHAR))
-                    for note in step["notes"]:
-                        self.content.add(label(f"⚠ {note}", "error", wrap=True, margin_start=42))
+            self.add_window(w)
         self.content.show_all()
-        self.set_response_sensitive(Gtk.ResponseType.OK, bool(self.checks))
+        self.on_toggle()
+
+    def add_window(self, w):
+        """One line to tick; what it will do is folded away below it."""
+        card, line = box(spacing=0), box(False, 4)
+        card.get_style_context().add_class("card")
+        check = Gtk.CheckButton(active=True, margin_start=8, tooltip_text="還原這個視窗")
+        check.connect("toggled", self.on_toggle)
+        arrow = Gtk.Button(relief=Gtk.ReliefStyle.NONE, tooltip_text="展開或收合細目")
+        arrow.get_style_context().add_class("fold")
+        arrow.add(label("▸", "arrow"))
+        steps = [step for t in w["tabs"] for step in t["terminals"]]
+        line.pack_start(check, False, False, 0)
+        line.pack_start(arrow, False, False, 0)
+        line.pack_start(label(w["label"], "heading", ellipsize=Pango.EllipsizeMode.END), False, True, 0)
+        line.pack_end(label(f"{len(w['tabs'])} tab · {len(steps)} 窗格", "dim", margin_end=10), False, False, 0)
+        notes = sum(len(step["notes"]) for step in steps)
+        if notes:  # must not go unnoticed while it is folded
+            line.pack_end(label(f"⚠ {notes}", "error", margin_end=6), False, False, 0)
+        head = Gtk.EventBox()
+        head.add(line)
+        card.add(head)
+        details = box(spacing=8, margin_start=40, margin_end=10, margin_bottom=10)
+        for t in w["tabs"]:
+            details.add(label(t["label"], "work-tab"))
+            for step in t["terminals"]:
+                details.add(label(f"{restore.action(step)}\n{short(step['cwd'])}",
+                                  wrap=True, margin_start=16, selectable=True,
+                                  wrap_mode=Pango.WrapMode.WORD_CHAR))
+                for note in step["notes"]:
+                    details.add(label(f"⚠ {note}", "error", wrap=True, margin_start=16))
+        details.show_all()
+        details.set_no_show_all(True)
+        details.hide()
+        card.add(details)
+
+        def fold(*_):
+            details.set_visible(not details.get_visible())
+            arrow.get_child().set_text("▾" if details.get_visible() else "▸")
+
+        def on_press(_head, event):
+            # Counted here: GDK takes two double clicks in a row for a triple one
+            if event.type != Gdk.EventType.BUTTON_PRESS or event.button != 1:
+                return False
+            if self.clicked and self.clicked[1] is check:
+                GLib.source_remove(self.clicked[0])
+                self.clicked = None
+                fold()
+            else:
+                self.settle_click()
+                limit = Gtk.Settings.get_default().get_property("gtk-double-click-time")
+                self.clicked = GLib.timeout_add(limit, self.settle_click), check
+            return False
+        arrow.connect("clicked", fold)
+        head.connect("button-press-event", on_press)
+        self.content.add(card)
+        self.checks.append(check)
+        self.heads.append(head)
+        self.details.append(details)
+
+    def settle_click(self):
+        """Tick the window that was clicked, now that it is no double click."""
+        if self.clicked:
+            (timer, check), self.clicked = self.clicked, None
+            GLib.source_remove(timer)
+            check.set_active(not check.get_active())
+        return False
+
+    def choose(self, on):
+        self.settle_click()
+        for check in self.checks:
+            check.set_active(on)
 
     def selected(self):
+        self.settle_click()
         return {i for i, c in enumerate(self.checks) if c.get_active()}
 
-    def on_toggle(self, _check):
-        self.set_response_sensitive(Gtk.ResponseType.OK, bool(self.selected()))
+    def on_toggle(self, *_):
+        number = sum(c.get_active() for c in self.checks)
+        self.count.set_text(f"已選 {number} / {len(self.checks)} 個視窗")
+        self.all.set_sensitive(number < len(self.checks))
+        self.none.set_sensitive(number > 0)
+        self.set_response_sensitive(Gtk.ResponseType.OK, number > 0)
 
 
 class SnapshotDialog(Gtk.Dialog):
