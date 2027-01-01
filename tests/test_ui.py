@@ -516,8 +516,14 @@ class Working(Dashboard):
         self.live[1]["auto_name"] = "another title"
         self.becomes("another title", self.list.cards[1][2].get_child().get_text)
         self.assertIs(self.list.panes[2000], before)
+        self.press("全部收合", self.list.fold_all)
+        self.becomes([False] * 3, content)
         self.background = []
-        self.becomes([False, True], content)
+        self.becomes([False] * 2, content)
+        self.press("全部展開", self.list.fold_all)
+        self.becomes([True] * 2, content)
+        self.click(self.list.cards[0][1])
+        self.becomes("全部收合", self.list.fold_all.get_label)
 
     def test_session_in_the_background(self):
         self.ctx.data["tmux"]["sessions"]["$9"] = {"name": "behind"}

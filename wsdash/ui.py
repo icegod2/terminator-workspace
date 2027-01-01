@@ -507,6 +507,8 @@ class WorkList(Gtk.Box):
         # By key of the window, by shell or session name, by key of the window
         self.cards, self.panes, self.tab_labels = {}, {}, {}
         self.shown = None, None  # key and shell of what is beside the list
+        self.fold_all = Gtk.Button(no_show_all=True, relief=Gtk.ReliefStyle.NONE, halign=Gtk.Align.END)
+        self.fold_all.connect("clicked", self.on_fold_all)
         self.empty = label("沒有執行中的 Terminator 視窗或 tmux session", "dim", wrap=True, margin=12)
 
     def update(self, windows, keys, places, background, ctx):
@@ -553,6 +555,16 @@ class WorkList(Gtk.Box):
         self.show_all()
         for key in self.cards:
             self.show_fold(key)
+        self.show_fold_all()
+
+    def on_fold_all(self, _button):
+        self.folded = set() if self.folded >= set(self.cards) else set(self.cards)
+        for key in self.cards:
+            self.show_fold(key)
+
+    def show_fold_all(self):
+        self.fold_all.set_visible(len(self.cards) > 1)
+        self.fold_all.set_label("全部展開" if self.folded >= set(self.cards) else "全部收合")
 
     def add_pane(self, content, name, on_click):
         pane = self.panes[name] = Pane(on_click)
@@ -586,6 +598,7 @@ class WorkList(Gtk.Box):
         _, arrow, _, content = self.cards[key]
         arrow.get_child().set_text("▸" if key in self.folded else "▾")
         content.set_visible(key not in self.folded)
+        self.show_fold_all()
 
     def mark(self, key, shell=None):
         """Show which window, and which pane of it, is beside the list."""
@@ -1225,6 +1238,7 @@ class Dashboard(Gtk.ApplicationWindow):
         self.work = WorkList(self.on_work, self.on_work, self.on_work_session)
         self.work_problems = label("", "error", wrap=True, margin=8, no_show_all=True)
         work = box(spacing=0)
+        work.add(self.work.fold_all)
         work.add(self.work_problems)
         work.add(self.work)
         self.modes = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
