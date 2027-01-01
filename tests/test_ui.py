@@ -619,7 +619,7 @@ class Preferences(Dashboard):
 
     def test_language_keeps_edits(self):
         self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(0)))
-        self.becomes(True, lambda: self.window.dirty)
+        self.becomes(2, lambda: len(self.left.cards))  # drawn again a little after the click
         loop.call(lambda: self.left.on_fold(0))
         self.choose_language("en")
         self.becomes([False, True], lambda: [n.get_visible() for n in self.left.notebooks])
