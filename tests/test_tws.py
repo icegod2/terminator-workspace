@@ -20,7 +20,7 @@ from configobj import ConfigObj
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from tws import autosave, capture, i18n, procs, restore, settings, store as S, theme  # noqa: E402
+from tws import autosave, capture, i18n, procs, restore, session, settings, store as S, theme  # noqa: E402
 from tws.english import ENGLISH  # noqa: E402
 from tws.providers import BY_KEY  # noqa: E402
 
@@ -478,8 +478,16 @@ class Settings(TempDirs):
                 self.assertGreater(contrast, 4.5, f"{name} {key} on the side of the save")
 
 
+class Session(unittest.TestCase):
+    def test_xwayland(self):
+        both = {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}
+        self.assertEqual(session.through_x11(both), {**both, "GDK_BACKEND": "x11,wayland", "TWS_X11": "1"})
+        for env in ({"DISPLAY": ":0"}, {"WAYLAND_DISPLAY": "wayland-0"}, {**both, "GDK_BACKEND": "wayland"}):
+            self.assertEqual(session.through_x11(env), env)
+
+
 class Install(unittest.TestCase):
-    """install.sh in a home of its own; systemctl and Terminator are fakes."""
+    """install.sh in a home of its own; systemctl, gsettings and Terminator are fakes."""
 
     def setUp(self):
         d = tempfile.TemporaryDirectory()
@@ -492,11 +500,34 @@ class Install(unittest.TestCase):
         for name in ("terminator", "systemctl"):
             self.program(name, f'echo "$@" >> "{d.name}/{name}.log"')
         self.calls = d.name + "/systemctl.log"
+        # Must be a fake: the real one would change the desktop of whoever runs the tests
+        self.shortcut = d.name + "/shortcut"
+        os.symlink("terminator", self.bin + "/x-terminal-emulator")
+        self.program("gsettings", f"""case $1 in
+            get) echo "'$(cat "{self.shortcut}")'" ;;
+            set) printf %s "$4" > "{self.shortcut}" ;;
+            reset) printf x-terminal-emulator > "{self.shortcut}" ;;
+        esac""")
+        self.terminal("x-terminal-emulator")
+        data = d.name + "/share"
+        os.makedirs(data + "/applications")
+        with open(data + "/applications/terminator.desktop", "w") as f:
+            f.write("[Desktop Entry]\nName=Terminator\nTryExec=terminator\nExec=terminator\n"
+                    "[Other]\nExec=terminator --new-tab\n")
         # No bus: the Terminator of whoever runs the tests must not notice
         self.env = {"HOME": self.home, "PATH": self.bin + ":/usr/bin:/bin", "LANG": "C.UTF-8",
-                    "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent", "PYTHONDONTWRITEBYTECODE": "1"}
+                    "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent", "PYTHONDONTWRITEBYTECODE": "1",
+                    "XDG_DATA_DIRS": data}
         with open(self.config, "w") as f:
             f.write("[global_config]\n  enabled_plugins = Mine, Other\n[profiles]\n  [[default]]\n    font = x\n")
+
+    def terminal(self, name=None):
+        """What Ctrl+Alt+T opens; set if a name is given."""
+        if name:
+            with open(self.shortcut, "w") as f:
+                f.write(name)
+        with open(self.shortcut) as f:
+            return f.read()
 
     def program(self, name, text):
         with open(f"{self.bin}/{name}", "w") as f:
@@ -529,7 +560,8 @@ class Install(unittest.TestCase):
         once = self.files()
         new = {p for p in set(once) - before if ".bak." not in p}
         self.assertEqual(new, {
-            ".local/bin/tws", ".local/share/applications/io.github.icegod2.TerminatorWorkspace.desktop",
+            ".local/bin/tws", ".local/bin/tws-terminator", ".local/share/applications/terminator.desktop",
+            ".local/share/applications/io.github.icegod2.TerminatorWorkspace.desktop",
             ".config/autostart/io.github.icegod2.TerminatorWorkspace.desktop",
             ".config/terminator/plugins/terminator_workspace.py",
             ".config/systemd/user/tws-autosave.service", ".config/systemd/user/tws-autosave.timer"})
@@ -549,6 +581,41 @@ class Install(unittest.TestCase):
             self.assertIn("--user disable --now tws-autosave.timer", f.read())
         self.run_it("--uninstall")  # nothing left to do
         self.assertEqual(self.files(), left)
+
+    def test_xwayland(self):
+        wrapper = self.home + "/.local/bin/tws-terminator"
+        entry = ".local/share/applications/terminator.desktop"
+        self.run_it()
+        once = self.files()
+        self.assertEqual(self.terminal(), wrapper)
+        self.assertEqual(once[entry], "[Desktop Entry]\nX-TerminatorWorkspace=true\nName=Terminator\n"
+                         f'TryExec=terminator\nExec="{wrapper}"\n[Other]\nExec="{wrapper}" --new-tab\n')
+        self.run_it()
+        self.assertEqual((self.files(), self.terminal()), (once, wrapper))
+
+        self.program("terminator", 'echo "$GDK_BACKEND/$TWS_X11/$*"')
+        for env, want in (({"WAYLAND_DISPLAY": "w", "DISPLAY": ":0"}, "x11,wayland/1/-x a b\n"),
+                          ({"DISPLAY": ":0"}, "//-x a b\n")):
+            out = subprocess.run([wrapper, "-x", "a b"], env={**self.env, **env}, text=True, capture_output=True)
+            self.assertEqual(out.stdout, want)
+
+        self.run_it("--uninstall")
+        self.assertEqual(self.terminal(), "x-terminal-emulator")
+        self.assertFalse({entry, ".local/bin/tws-terminator"} & set(self.files()))
+
+    def test_xwayland_keeps_what_the_user_chose(self):
+        self.program("other", "")
+        self.terminal("other")
+        entry = self.home + "/.local/share/applications/terminator.desktop"
+        os.makedirs(os.path.dirname(entry))
+        with open(entry, "w") as f:
+            f.write("mine")
+        self.assertIn("it is your own", self.run_it())
+        self.assertEqual(self.terminal(), "other")
+        self.run_it("--uninstall")
+        self.assertEqual(self.terminal(), "other")
+        with open(entry) as f:
+            self.assertEqual(f.read(), "mine")
 
     def test_nothing_is_changed_if_something_is_missing(self):
         before = self.files()

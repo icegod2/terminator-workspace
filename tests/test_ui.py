@@ -574,6 +574,14 @@ class Working(Dashboard):
         self.until(lambda: self.window.waiting is None, "the new window is found")
         self.assertEqual(self.asked[-1][0], "bring")
 
+    def test_window_on_wayland(self):
+        self.enter()
+        loop.call(lambda: self.window.places[0].update(xid=None))
+        with mock.patch.dict(os.environ, WAYLAND_DISPLAY="wayland-0"):
+            loop.call(lambda: self.window.on_work(0))
+        self.assertIn("以 Wayland 方式執行", loop.call(self.window.info_label.get_text))
+        self.assertNotIn(("bring", None), self.asked)
+
     def test_session_that_ended(self):
         self.enter()
         self.click(self.list.panes["behind"])

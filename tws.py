@@ -30,6 +30,8 @@ def main():
     args = parser.parse_args()
 
     if args.cmd in (None, "gui"):
+        from tws import session
+        os.environ.update(session.through_x11(os.environ))  # GTK connects when it is imported
         from tws.ui import run
         return run()
 

@@ -33,8 +33,8 @@ ENGLISH = {
     "儲存現況": "Save current",
 
     # Desktop
-    "工作模式只支援 X11 桌面；登入時請選擇「Ubuntu on Xorg」":
-        "The work mode needs an X11 desktop; choose “Ubuntu on Xorg” when you log in",
+    "工作模式需要 X11 或 XWayland；請確認沒有設定 GDK_BACKEND=wayland，或在登入時選擇「Ubuntu on Xorg」":
+        "The work mode needs X11 or XWayland; make sure that GDK_BACKEND=wayland is not set, or choose “Ubuntu on Xorg” when you log in",
     "工作模式需要 gir1.2-wnck-3.0（sudo apt install gir1.2-wnck-3.0）":
         "The work mode needs gir1.2-wnck-3.0 (sudo apt install gir1.2-wnck-3.0)",
     "找不到這個視窗，可能剛關閉": "This window was not found; it may just have been closed",
@@ -239,6 +239,9 @@ ENGLISH = {
     "備份模式": "Backup",
     "存檔、編輯與還原": "Save, edit and restore",
     "工作模式": "Work",
+    "這個 Terminator 以 Wayland 方式執行，不能移到右邊。請執行 ./install.sh，關閉它的所有視窗後再重新開啟。":
+        "This Terminator runs on Wayland and cannot be moved here. Run ./install.sh, "
+        "close all of its windows and open it again.",
     "從左邊選一個視窗，在右邊直接操作": "Pick a window on the left and use it on the right",
     "還原…": "Restore…",
     "還原管理": "Restore…",

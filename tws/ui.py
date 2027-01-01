@@ -14,7 +14,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import __version__, autosave, capture, desktop, i18n, procs, restore  # noqa: E402
-from . import settings, store as S, theme  # noqa: E402
+from . import session, settings, store as S, theme  # noqa: E402
 from .i18n import noop, tr  # noqa: E402
 from .providers import BY_KEY, PROVIDERS, Context, validate_programs  # noqa: E402
 
@@ -1877,6 +1877,9 @@ class Dashboard(Gtk.ApplicationWindow):
         if not self.desktop or not place:
             return
         xid = self.desktop.find(place)
+        if xid is None and session.wayland() and not place["xid"]:
+            self.notify_user(tr("這個 Terminator 以 Wayland 方式執行，不能移到右邊。請執行 ./install.sh，關閉它的所有視窗後再重新開啟。"), True)
+            return
         if xid is None:
             self.notify_user(tr("無法確定是桌面上的哪一個視窗。請執行 ./install.sh --plugin-only 更新外掛，再重新開啟 Terminator。"), True)
             return

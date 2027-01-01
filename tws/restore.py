@@ -8,7 +8,7 @@ import time
 
 from configobj import ConfigObj
 
-from . import procs as P
+from . import procs as P, session
 from .capture import PROFILE_PREFIX
 from .i18n import tr
 from .providers import BY_KEY
@@ -315,7 +315,7 @@ def launch(planned):
     with open(os.path.join(folder, "terminator.log"), "w") as log:
         proc = subprocess.Popen([program, "-u", "-g", config_path, "-l", LAYOUT],
                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                env=clean_env(), cwd=os.path.expanduser("~"),
+                                env=session.through_x11(clean_env()), cwd=os.path.expanduser("~"),
                                 start_new_session=True)
     try:
         code = proc.wait(timeout=2)

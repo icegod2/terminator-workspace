@@ -26,9 +26,9 @@ Terminator Workspace is a workspace manager for the [Terminator](https://github.
 | Required packages | GTK 3, PyGObject, pycairo, configobj, dbus-python (all dependencies of Terminator, and usually already installed) |
 | Optional packages | `tmux`; `gir1.2-wnck-3.0` (required for work mode) |
 
-Work mode requires an X11 desktop and is not supported on Wayland. All other features are unaffected by this limitation.
+X11 and Wayland desktops are supported. On Wayland, work mode requires Terminator to run through XWayland; see [Work mode on Wayland](#work-mode-on-wayland). All other features are unaffected by this requirement.
 
-The project is developed and tested on Ubuntu 22.04 (GNOME, X11) and has not been verified on other distributions. On Ubuntu and Debian, all dependencies can be installed with:
+The project is developed and tested on Ubuntu 22.04 (GNOME, X11 and Wayland) and has not been verified on other distributions. On Ubuntu and Debian, all dependencies can be installed with:
 
 ```bash
 sudo apt install git terminator tmux python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-configobj python3-dbus gir1.2-wnck-3.0
@@ -57,6 +57,7 @@ After installation, **open a new tab or split** in any running Terminator instan
 | Application entry | `~/.local/share/applications/` |
 | Autosave timer | `~/.config/systemd/user/tws-autosave.{service,timer}` |
 | Launch at login (optional) | `~/.config/autostart/` |
+| Launch Terminator through XWayland on Wayland | `~/.local/bin/tws-terminator`, `~/.local/share/applications/terminator.desktop` and the default terminal setting of GNOME |
 
 ### Installer options
 
@@ -114,6 +115,14 @@ Work mode reduces the main window to a narrow column at the left edge of the scr
 | Click an arrow | Folds or unfolds a window; the button above the list folds or unfolds all windows |
 
 Returning to backup mode or closing the main window restores the original position, size and maximized state of all windows that were moved. Windows moved by the user are left unchanged. If the program terminates unexpectedly, the windows remain on the right.
+
+#### Work mode on Wayland
+
+Wayland does not allow a program to move the windows of another program. The main window and Terminator must therefore run through XWayland. The installer configures this automatically for the main window, the windows restored by this program, and Terminator when opened from the application menu or with `Ctrl+Alt+T`. Programs started inside the terminals are not affected. On an X11 desktop everything runs as usual, so switching between the two desktops does not require reinstalling.
+
+If Terminator was already running during installation, close all of its windows and open it again. To start it in any other way, use `tws-terminator` instead of `terminator`.
+
+With fractional display scaling (such as 125%), text in windows running through XWayland may appear slightly blurred.
 
 ### Backup mode
 
@@ -187,7 +196,8 @@ Manual saves and autosaves are stored in separate files and do not affect each o
 |---|---|
 | “has not loaded the plugin” is shown | Open a new tab or split in the affected Terminator instance. If the problem persists, enable `TerminatorWorkspace` under “Preferences → Plugins” in Terminator, or restart Terminator |
 | The `tws` command is not found | Ensure that `~/.local/bin` is included in `PATH`; logging in again is usually sufficient |
-| “Work” cannot be selected | Hover over the button to display the reason. Work mode requires an X11 desktop (select “Ubuntu on Xorg” at login) and `gir1.2-wnck-3.0` |
+| “Work” cannot be selected | Hover over the button to display the reason. Work mode requires X11 or XWayland, and `gir1.2-wnck-3.0` |
+| “This Terminator runs on Wayland” is displayed | Run `./install.sh`, then close all windows of that Terminator and open it again |
 | Work mode does not switch to the selected tab | The plugin is outdated. Run `./install.sh --plugin-only` and restart Terminator |
 | Autosave does not run | Check the result at the bottom of the main window, or inspect the timer with `systemctl --user status tws-autosave.timer` |
 

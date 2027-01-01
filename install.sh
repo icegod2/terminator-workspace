@@ -57,6 +57,10 @@ command="$HOME/.local/bin/tws"
 entry="$HOME/.local/share/applications/io.github.icegod2.TerminatorWorkspace.desktop"
 login="$config_home/autostart/io.github.icegod2.TerminatorWorkspace.desktop"
 units="$config_home/systemd/user"
+wrapper="$HOME/.local/bin/tws-terminator"
+terminator_entry="$HOME/.local/share/applications/terminator.desktop"
+mark="X-TerminatorWorkspace=true"
+shortcut="org.gnome.desktop.default-applications.terminal"
 
 check() {  # before anything is changed
     local missing="" packages="" line
@@ -149,7 +153,71 @@ for name in map(str, bus.list_names()):
 PY
 }
 
+xwayland_on() {
+    local source="" folder now before=""
+    now=$(gsettings get "$shortcut" exec 2>/dev/null | tr -d "'") || now=
+    if [ -e "$wrapper" ]; then  # installed before
+        before=$(sed -n 's/^# before: //p' "$wrapper")
+    fi
+    if [ "$now" != "$wrapper" ]; then
+        before=
+        # Only if Ctrl+Alt+T opens Terminator anyway
+        if [ -n "$now" ] && [ "$(readlink -f "$(command -v "$now")")" = "$(readlink -f "$(command -v terminator)")" ]; then
+            before=$now
+        fi
+    fi
+    mkdir -p "$(dirname "$wrapper")" "$(dirname "$terminator_entry")"
+    cat > "$wrapper" <<WRAPPER
+#!/bin/sh
+# Made by install.sh of Terminator Workspace: runs Terminator through XWayland
+# before: $before
+if [ -n "\$WAYLAND_DISPLAY" ] && [ -n "\$DISPLAY" ] && [ -z "\$GDK_BACKEND" ]; then
+    export GDK_BACKEND=x11,wayland TWS_X11=1  # the plugin removes both again
+fi
+exec terminator "\$@"
+WRAPPER
+    chmod +x "$wrapper"
+    if [ -n "$before" ] && [ "$now" != "$wrapper" ]; then
+        gsettings set "$shortcut" exec "$wrapper" 2>/dev/null || true
+    fi
+    if [ -e "$terminator_entry" ] && ! grep -qx "$mark" "$terminator_entry"; then
+        t "保留 $terminator_entry：它是你自己的捷徑，請自行將 Exec 改為 $wrapper" \
+          "Left $terminator_entry alone: it is your own; set its Exec to $wrapper yourself"
+    else
+        local IFS=:
+        for folder in ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
+            [ -z "$source" ] && [ -e "$folder/applications/terminator.desktop" ] &&
+                source="$folder/applications/terminator.desktop"
+        done
+        if [ -n "$source" ]; then
+            # The entry of the system, started by the wrapper
+            WRAPPER_PATH="$wrapper" MARK="$mark" awk '
+                /^Exec=terminator/ { sub(/^Exec=terminator/, ""); print "Exec=\"" ENVIRON["WRAPPER_PATH"] "\"" $0; next }
+                { print }
+                /^\[Desktop Entry\]/ { print ENVIRON["MARK"] }' "$source" > "$terminator_entry"
+        fi
+    fi
+    t "在 Wayland 桌面上，Terminator 會透過 XWayland 執行（工作模式所需）；已開啟的請關閉所有視窗後再重新開啟" \
+      "On Wayland, Terminator will run through XWayland, which the work mode needs; if it is open, close all of its windows and open it again"
+}
+
+xwayland_off() {
+    [ -e "$wrapper" ] || return 0
+    local before
+    before=$(sed -n 's/^# before: //p' "$wrapper")
+    if [ -n "$before" ] && [ "$(gsettings get "$shortcut" exec 2>/dev/null | tr -d "'")" = "$wrapper" ]; then
+        gsettings reset "$shortcut" exec || true
+        [ "$(gsettings get "$shortcut" exec | tr -d "'")" = "$before" ] ||
+            gsettings set "$shortcut" exec "$before" || true
+    fi
+    rm -f "$wrapper"
+    if [ -e "$terminator_entry" ] && grep -qx "$mark" "$terminator_entry"; then
+        rm -f "$terminator_entry"
+    fi
+}
+
 if [ -n "$uninstall" ]; then
+    xwayland_off
     systemctl --user disable --now tws-autosave.timer >/dev/null 2>&1 || true
     rm -f "$units/tws-autosave.service" "$units/tws-autosave.timer" "$entry" "$login"
     systemctl --user daemon-reload >/dev/null 2>&1 || true
@@ -239,6 +307,8 @@ else
     t "提醒：沒有 systemd 使用者服務，不會自動儲存；手動儲存不受影響" \
       "Note: there are no systemd user services, so nothing is saved automatically; saving by hand works"
 fi
+
+xwayland_on
 
 if [ "$autostart" = ask ] && [ -t 0 ]; then
     # Enter keeps what is set now

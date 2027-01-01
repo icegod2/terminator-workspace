@@ -22,7 +22,7 @@ def unavailable():
     """Why windows cannot be moved here, or an empty text if they can."""
     global Wnck, X11
     if Gdk.Display.get_default().__class__.__name__ != "X11Display":
-        return tr("工作模式只支援 X11 桌面；登入時請選擇「Ubuntu on Xorg」")
+        return tr("工作模式需要 X11 或 XWayland；請確認沒有設定 GDK_BACKEND=wayland，或在登入時選擇「Ubuntu on Xorg」")
     try:
         gi.require_version("Wnck", "3.0")
         gi.require_version("GdkX11", "3.0")

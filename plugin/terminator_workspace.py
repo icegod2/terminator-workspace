@@ -102,6 +102,9 @@ class TerminatorWorkspace(plugin.Plugin):
     def __init__(self):
         plugin.Plugin.__init__(self)
         self.opened = []  # (path, socket, GLib source)
+        # Set to start Terminator through XWayland, not for what runs in it
+        if os.environ.pop("TWS_X11", None):
+            os.environ.pop("GDK_BACKEND", None)
         folder = runtime_dir()
         os.makedirs(folder, mode=0o700, exist_ok=True)
         os.chmod(folder, 0o700)

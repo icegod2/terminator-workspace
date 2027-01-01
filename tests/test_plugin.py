@@ -79,7 +79,7 @@ class RealTerminator(unittest.TestCase):
             with open(path, "w") as f:
                 f.write(text)
         self.sockets = os.path.join(folder.name, "sockets")
-        env = dict(os.environ, DISPLAY=screen.name, GDK_BACKEND="x11", NO_AT_BRIDGE="1",
+        env = dict(os.environ, DISPLAY=screen.name, GDK_BACKEND="x11", TWS_X11="1", NO_AT_BRIDGE="1",
                    HOME=folder.name, XDG_CONFIG_HOME=os.path.join(folder.name, "config"),
                    TWS_RUNTIME_DIR=self.sockets)
         self.log = open(os.path.join(folder.name, "log"), "w+")
@@ -118,6 +118,12 @@ class RealTerminator(unittest.TestCase):
         # The window is there a moment before its shells
         shells = self.until(self.shells, "both shells have started")
         self.assertEqual(len(set(shells)), 2)
+
+        for shell in shells:  # XWayland is for Terminator, not for what runs in it
+            with open(f"/proc/{shell}/environ") as f:
+                names = {x.split("=")[0] for x in f.read().split("\0")}
+            self.assertIn("DISPLAY", names)
+            self.assertFalse(names & {"GDK_BACKEND", "TWS_X11"})
 
         self.terminator.send_signal(signal.SIGUSR1)
         self.until(lambda: self.windows()[0]["zoomed"], "the zoomed terminal is noticed")

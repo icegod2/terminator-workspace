@@ -26,9 +26,9 @@ Terminator Workspace 是 [Terminator](https://github.com/gnome-terminator/termin
 | 必要套件 | GTK 3、PyGObject、pycairo、configobj、dbus-python（均為 Terminator 的相依套件，通常已安裝） |
 | 選用套件 | `tmux`；`gir1.2-wnck-3.0`（工作模式所需） |
 
-工作模式僅支援 X11 桌面環境，不支援 Wayland；其餘功能不受此限制。
+支援 X11 與 Wayland 桌面環境。於 Wayland 使用工作模式時，Terminator 須透過 XWayland 執行，詳見[於 Wayland 使用工作模式](#於-wayland-使用工作模式)；其餘功能不受此限制。
 
-本專案於 Ubuntu 22.04（GNOME、X11）開發與測試，尚未於其他發行版驗證。Ubuntu 與 Debian 可使用下列指令安裝所有相依套件：
+本專案於 Ubuntu 22.04（GNOME，X11 與 Wayland）開發與測試，尚未於其他發行版驗證。Ubuntu 與 Debian 可使用下列指令安裝所有相依套件：
 
 ```bash
 sudo apt install git terminator tmux python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-configobj python3-dbus gir1.2-wnck-3.0
@@ -57,6 +57,7 @@ cd terminator-workspace
 | 應用程式捷徑 | `~/.local/share/applications/` |
 | 自動儲存排程 | `~/.config/systemd/user/tws-autosave.{service,timer}` |
 | 登入時自動啟動（選用） | `~/.config/autostart/` |
+| 於 Wayland 透過 XWayland 啟動 Terminator | `~/.local/bin/tws-terminator`、`~/.local/share/applications/terminator.desktop` 與 GNOME 的預設終端機設定 |
 
 ### 安裝選項
 
@@ -114,6 +115,14 @@ tws --version                # 顯示版本
 | 點選箭頭 | 收合或展開單一視窗；清單上方的按鈕可收合或展開全部視窗 |
 
 切換回備份模式或關閉主視窗時，曾移動的視窗會恢復原有的位置、大小與最大化狀態；由使用者自行移動的視窗則維持不變。若程式異常終止，視窗將停留於右側。
+
+#### 於 Wayland 使用工作模式
+
+Wayland 不允許程式移動其他程式的視窗，因此主視窗與 Terminator 須透過 XWayland 執行。安裝程式會自動完成設定：主視窗、由本程式還原的視窗，以及由應用程式選單與 `Ctrl+Alt+T` 開啟的 Terminator，均會採用此方式；於終端機內啟動的程式不受影響。於 X11 桌面則照常執行，因此可任意切換兩種桌面，無須重新安裝。
+
+安裝前已開啟的 Terminator 須關閉所有視窗後重新開啟。由其他方式啟動時，請使用 `tws-terminator` 取代 `terminator`。
+
+螢幕採用非整數縮放（例如 125%）時，透過 XWayland 執行的視窗文字可能較為模糊。
 
 ### 備份模式
 
@@ -187,7 +196,8 @@ tws --version                # 顯示版本
 |---|---|
 | 顯示「尚未載入外掛」 | 於該 Terminator 開啟新的分頁或分割窗格。若仍無效，請於 Terminator 的「偏好設定 → 外掛」啟用 `TerminatorWorkspace`，或重新啟動 Terminator |
 | 找不到 `tws` 指令 | 確認 `~/.local/bin` 已加入 `PATH`；通常重新登入後即生效 |
-| 無法選擇「工作模式」 | 將游標停留於按鈕上可檢視原因。此模式需要 X11 桌面環境（登入時選擇「Ubuntu on Xorg」）與 `gir1.2-wnck-3.0` |
+| 無法選擇「工作模式」 | 將游標停留於按鈕上可檢視原因。此模式需要 X11 或 XWayland，以及 `gir1.2-wnck-3.0` |
+| 顯示「以 Wayland 方式執行」 | 執行 `./install.sh`，關閉該 Terminator 的所有視窗後重新開啟 |
 | 工作模式未切換至選取的分頁 | 外掛版本過舊。請執行 `./install.sh --plugin-only` 並重新啟動 Terminator |
 | 未執行自動儲存 | 檢視主視窗底部的執行結果，或以 `systemctl --user status tws-autosave.timer` 檢查排程狀態 |
 
