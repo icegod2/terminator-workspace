@@ -301,6 +301,18 @@ class Counterpart(unittest.TestCase):
         self.assertIsNone(find(term(tmux={"session": "new"}), name="new"))
 
 
+    def test_tab(self):
+        st = state(window(term(), term(tmux={"session": "s"}), tabs=["a", "b"]),
+                   window(term(), term(tmux={"session": "s"}), term(claude=claude()), tabs=["a", "x", "c"]))
+        find = lambda t, n=None, name="": S.tab_counterpart(st, {"name": name, "layout": t}, n)
+        self.assertEqual(find(term(claude=claude()), 0, "a"), (1, 2))
+        self.assertEqual([find(term(tmux={"session": "s"}), n) for n in (0, 1, None)], [(0, 1), (1, 1), (0, 1)])
+        self.assertEqual(find(term(), 1, "a"), (1, 0))
+        self.assertIsNone(find(term(), None, "a"))
+        self.assertIsNone(find(term(), 0, "c"))
+        self.assertIsNone(S.tab_counterpart(state(), {"name": "", "layout": term()}))
+
+
 class Commands(TempDirs):
     """Runs the generated scripts on a terminal of their own."""
     command = BY_KEY["command"]

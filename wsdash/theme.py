@@ -49,6 +49,7 @@ scrollbar slider:hover { background-color: @dim; }
 .heading { font-weight: bold; color: @amber; }
 .drop-zone:drop(active) { box-shadow: inset 0 0 0 2px @amber; }
 .card { border: 1px solid @line; }
+.card.drop-target { border-color: @amber; background-color: alpha(@amber, .14); }
 .card-head { padding: 2px 4px; min-height: 34px; }
 .fold { padding: 4px 8px; }
 .arrow { color: @green; font-size: 17px; }

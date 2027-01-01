@@ -131,19 +131,37 @@ def _unique_pairs(old, new, match):
     return [(i, js[0]) for i, js in forward.items() if len(js) == 1 and used.count(js[0]) == 1]
 
 
+def sessions(window):
+    """What recognises the work inside a window beyond doubt."""
+    return {(k, BY_KEY[k].identity(d)) for *_, t in all_terminals({"windows": [window]})
+            for k, d in all_programs(t) if k in ("claude", "tmux")}
+
+
 def counterpart(state, window):
     """Number of the saved window that most likely is the given one, or None:
     it shares a Claude or tmux session, or else has the same name."""
-    def sessions(w):
-        return {(k, BY_KEY[k].identity(d)) for *_, t in all_terminals({"windows": [w]})
-                for k, d in all_programs(t) if k in ("claude", "tmux")}
-
     wanted = sessions(window)
     shared = [len(wanted & sessions(w)) for w in state["windows"]]
     if any(shared):
         return shared.index(max(shared))
     return next((i for i, w in enumerate(state["windows"])
                  if w.get("name") and w["name"] == window.get("name")), None)
+
+
+def tab_counterpart(state, tab, number=None):
+    """(window, tab) numbers of the same tab in the save, or None: it shares a
+    session, or else it is in window `number` and has the same name."""
+    wanted = sessions({"tabs": [tab]})
+    shared = [(len(wanted & sessions({"tabs": [t]})), n == number, -n, -i)
+              for n, w in enumerate(state["windows"]) for i, t in enumerate(w["tabs"])]
+    best = max(shared, default=(0,))
+    if best[0]:
+        return -best[2], -best[3]
+    if number is not None and tab.get("name"):
+        for i, t in enumerate(state["windows"][number]["tabs"]):
+            if t.get("name") == tab["name"]:
+                return number, i
+    return None
 
 
 def carry_over(old, new):

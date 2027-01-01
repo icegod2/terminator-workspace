@@ -18,6 +18,7 @@ from .providers import BY_KEY, PROVIDERS, Context, validate_programs  # noqa: E4
 
 INTERVAL = 2.0
 CELLS = 20  # resolution of the split drawing
+EDGE = 60  # how near to an edge a drag scrolls
 
 
 def label(text="", css=None, **props):
@@ -139,7 +140,7 @@ class LayoutView(Gtk.Box):
         self.empty_text, self.on_select, self.on_delete = empty_text, on_select, on_delete
         self.on_rename, self.on_add_tab, self.on_open = on_rename, on_add_tab, on_open
         self.on_delete_tab = on_delete_tab
-        self.draggable, self.dragged = draggable, None  # (key, copy of the window)
+        self.draggable, self.dragged = draggable, None  # (key, copy of the window, tab number or None)
         self.end_rename = lambda revert=False: None  # replaced while a name is typed
         self.signature, self.windows = None, []
         self.panes, self.notebooks, self.titles, self.tab_labels = [], [], [], []
@@ -213,15 +214,15 @@ class LayoutView(Gtk.Box):
         self.fold_all.set_visible(len(self.keys) > 1)
         self.fold_all.set_label("全部展開" if self.folded >= set(self.keys) else "全部收合")
 
-    def drag_from(self, widget, number, heading):
-        """Let a whole window be dragged by one of its parts."""
+    def drag_from(self, widget, number, heading, tab=None):
+        """Let a window, or one tab of it, be dragged by a part of it."""
         widget.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, DRAG, Gdk.DragAction.COPY)
-        widget.connect("drag-begin", self.on_drag_begin, number, heading)
+        widget.connect("drag-begin", self.on_drag_begin, number, heading, tab)
         widget.connect("drag-data-get", lambda _w, _c, data, *_: data.set(data.get_target(), 8, b"1"))
 
-    def on_drag_begin(self, _widget, context, number, heading):
+    def on_drag_begin(self, _widget, context, number, heading, tab):
         # What is running may change before the button is released
-        self.dragged = self.keys[number], copy.deepcopy(self.windows[number])
+        self.dragged = self.keys[number], copy.deepcopy(self.windows[number]), tab
         size = heading.get_allocation()
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size.width, size.height)
         picture = cairo.Context(surface)
@@ -355,6 +356,12 @@ class LayoutView(Gtk.Box):
                 grid = self.draw(t["layout"])
                 grid.set_border_width(6)
                 grid.set_size_request(-1, 190)
+                if self.draggable:
+                    tab = Gtk.EventBox(visible_window=False)
+                    tab.add(text)
+                    tab.set_tooltip_text("拖到左邊的某個視窗，可只加入這個 tab")
+                    tab.show_all()
+                    self.drag_from(tab, n, tab, i)
                 notebook.append_page(grid, tab)
             if self.on_add_tab:
                 button = Gtk.Button.new_from_icon_name("list-add-symbolic", Gtk.IconSize.BUTTON)
@@ -435,10 +442,29 @@ class LayoutView(Gtk.Box):
             grid.attach(b, 0, first, 1, CELLS - first)
         return grid
 
+    def card(self, number):
+        return self.cards[number][1].get_parent()
+
+    def window_at(self, widget, x, y):
+        """Number of the window drawn at a place inside a widget, or None."""
+        for n in range(len(self.cards)):
+            card = self.card(n)
+            where = widget.translate_coordinates(card, x, y)
+            if where and 0 <= where[0] < card.get_allocated_width() \
+                    and 0 <= where[1] < card.get_allocated_height():
+                return n
+        return None
+
+    def mark(self, number):
+        """Show which window would receive what is being dragged."""
+        for n in range(len(self.cards)):
+            style = self.card(n).get_style_context()
+            (style.add_class if n == number else style.remove_class)("drop-target")
+
     def reveal(self, number):
         """Scroll to a window."""
         if number < len(self.cards):
-            card = self.cards[number][1].get_parent()
+            card = self.card(number)
             where = card.translate_coordinates(self, 0, 0)
             if where:
                 self.get_ancestor(Gtk.ScrolledWindow).get_vadjustment().clamp_page(
@@ -901,6 +927,7 @@ class Dashboard(Gtk.ApplicationWindow):
                                      self.on_select, self.on_delete, self.on_rename, self.on_add_tab,
                                      self.on_open, self.on_delete_tab)
         self.live_view = LayoutView("沒有可讀取的 Terminator 視窗", draggable=True)
+        self.drag_timer, self.drag_place = 0, None
         self.partial = set()  # running windows that cannot be read completely
         self.live_problems = label("", "error", wrap=True, margin=8, no_show_all=True)
         self.extra = label("", wrap=True, margin=8, selectable=True, no_show_all=True)
@@ -918,7 +945,7 @@ class Dashboard(Gtk.ApplicationWindow):
             if view is self.saved_view:
                 head.pack_start(label("雙擊 tab 或窗格可編輯", "dim"), False, False, 0)
             else:
-                head.pack_start(label("把視窗拖到左邊可加入存檔", "dim"), False, False, 0)
+                head.pack_start(label("把視窗或 tab 拖到左邊可加入存檔", "dim"), False, False, 0)
             head.pack_end(view.fold_all, False, False, 0)
             column.pack_start(head, False, False, 0)
             column.pack_start(scrolled(child), True, True, 0)
@@ -926,6 +953,8 @@ class Dashboard(Gtk.ApplicationWindow):
             if view is self.saved_view:
                 column.drag_dest_set(Gtk.DestDefaults.ALL, DRAG, Gdk.DragAction.COPY)
                 column.connect("drag-data-received", self.on_drop)
+                column.connect("drag-motion", self.on_drag_motion)
+                column.connect("drag-leave", self.on_drag_leave)
                 column.get_style_context().add_class("drop-zone")
         self.auto_label = label("", "dim", margin=6, ellipsize=Pango.EllipsizeMode.END)
         self.stats, self.shown_stats = box(False, 8), None
@@ -1059,13 +1088,47 @@ class Dashboard(Gtk.ApplicationWindow):
         # Not now: this runs inside a signal of a button that is being replaced
         GLib.idle_add(show)
 
-    def on_drop(self, *_):
+    def on_drag_motion(self, column, _context, x, y, _time):
+        self.drag_place = column, x, y
+        if not self.drag_timer:
+            self.drag_timer = GLib.timeout_add(30, self.on_drag_hold)
+        self.mark_target()
+        return False
+
+    def on_drag_leave(self, *_):  # also just before a drop
+        if self.drag_timer:
+            GLib.source_remove(self.drag_timer)
+            self.drag_timer = 0
+        self.saved_view.mark(None)
+
+    def mark_target(self):
+        dragged = self.live_view.dragged
+        if dragged and dragged[2] is not None:
+            self.saved_view.mark(self.saved_view.window_at(*self.drag_place))
+
+    def on_drag_hold(self):
+        """Scroll while something is held near the upper or lower edge: the
+        wheel does not work during a drag."""
+        column, x, y = self.drag_place
+        scroller = self.saved_view.get_ancestor(Gtk.ScrolledWindow)
+        y = column.translate_coordinates(scroller, x, y)[1]
+        below = y - (scroller.get_allocated_height() - EDGE)
+        step = max(below, 0) or min(y - EDGE, 0)
+        if step:
+            adjustment = scroller.get_vadjustment()
+            adjustment.set_value(adjustment.get_value() + max(-EDGE, min(step, EDGE)) / 3)
+            self.mark_target()
+        return True
+
+    def on_drop(self, column, _context, x, y, *_):
         dragged, self.live_view.dragged = self.live_view.dragged, None
         if dragged:  # not now: a question must not hold up the end of the drag
-            GLib.idle_add(lambda: self.take_over(*dragged) and False)
+            onto = self.saved_view.window_at(column, x, y)
+            GLib.idle_add(lambda: self.take_over(*dragged, onto) and False)
 
-    def take_over(self, key, window):
-        """Put a running window into the save; it has to be applied."""
+    def take_over(self, key, window, tab=None, onto=None):
+        """Put a running window into the save, or only one tab of it into the
+        saved window number `onto`; it has to be applied."""
         if self.busy or self.editing:
             return
         name = S.window_label(window)
@@ -1075,18 +1138,21 @@ class Dashboard(Gtk.ApplicationWindow):
         if key in self.partial:
             self.notify_user(f"沒有加入「{name}」：有放大中的窗格，看不到其他窗格；請先還原大小。", True)
             return
-        known = self.state and S.counterpart(self.state, window)
+        if tab is not None and onto is not None:
+            self.take_over_tab(window["tabs"][tab], tab, onto)
+            return
+        if tab is not None:  # beside the windows: one of its own
+            window["tabs"], window["active_tab"] = [window["tabs"][tab]], 0
+            window["name"] = ""
+            known = None
+            if self.state and S.tab_counterpart(self.state, window["tabs"][0]):
+                self.notify_user("存檔裡已經有這個 tab。要更新或移動它，請拖到左邊的某個視窗上。", True)
+                return
+        else:
+            known = S.counterpart(self.state, window) if self.state else None
         answer = 1
         if known is not None:
-            old = S.window_label(self.state["windows"][known])
-            self.editing = True  # keep the save as it is while asking
-            try:
-                answer = self.ask(
-                    f"存檔裡已經有這個視窗：「{old}」",
-                    "「取代」會更新成執行中的樣子，並盡量保留你取的名稱和自訂指令。\n"
-                    "「另外新增」會保留原本的，但還原時同一個工作可能會開兩次。", "取代", "另外新增")
-            finally:
-                self.editing = False
+            answer = self.ask_known(f"視窗：「{S.window_label(self.state['windows'][known])}」", "取代")
             if answer is None:
                 return
         self.saved_view.end_rename()
@@ -1108,6 +1174,53 @@ class Dashboard(Gtk.ApplicationWindow):
         GLib.timeout_add(100, self.saved_view.reveal, known)
         self.notify_user("\n".join(
             [f"已{'更新' if answer == 0 else '加入'}「{S.window_label(window)}」。"
+             "按「套用編輯」寫入存檔，或按「復原編輯」取消。"] + remarks), bool(remarks))
+
+    def ask_known(self, what, first):
+        """0 to update what the save has, 1 to add another one, or None."""
+        self.editing = True  # keep the save as it is while asking
+        try:
+            return self.ask(
+                f"存檔裡已經有這個{what}",
+                f"「{first}」會更新成執行中的樣子，並盡量保留你取的名稱和自訂指令。\n"
+                "「另外新增」會保留原本的，但還原時同一個工作可能會開兩次。", first, "另外新增")
+        finally:
+            self.editing = False
+
+    def take_over_tab(self, tab, index, onto):
+        windows, view = self.state["windows"], self.saved_view
+        target, remarks, answer = windows[onto], [], 1
+        known = S.tab_counterpart(self.state, tab, onto)
+        if known:
+            home = windows[known[0]]
+            old = home["tabs"][known[1]]
+            answer = self.ask_known(
+                f" tab：「{S.window_label(home)}」的「{S.tab_label(old, known[1])}」",
+                "取代" if home is target else "移到這裡")
+            if answer is None:
+                return
+        view.end_rename()
+        if answer == 0:
+            remarks = S.carry_over(*({"windows": [{"tabs": [t]}]} for t in (old, tab)))
+            if home is target:
+                target["tabs"][known[1]] = tab
+            else:
+                del home["tabs"][known[1]]
+                if not home["tabs"]:
+                    windows.remove(home)
+                    view.notebooks.pop(known[0])  # the others keep their open tab
+        if answer == 1 or home is not target:
+            target["tabs"].append(tab)
+        number = next(i for i, w in enumerate(windows) if w is target)
+        page = next(i for i, t in enumerate(target["tabs"]) if t is tab)
+        view.selected = None
+        view.folded.discard(id(target))
+        self.edited()
+        view.notebooks[number].set_current_page(page)
+        GLib.timeout_add(100, view.reveal, number)
+        done = "加入" if answer == 1 else "更新" if home is target else "移動並更新"
+        self.notify_user("\n".join(
+            [f"已{done}「{S.window_label(target)}」的 tab「{S.tab_label(tab, index)}」。"
              "按「套用編輯」寫入存檔，或按「復原編輯」取消。"] + remarks), bool(remarks))
 
     def on_delete_tab(self, number, tab):
