@@ -131,6 +131,21 @@ def _unique_pairs(old, new, match):
     return [(i, js[0]) for i, js in forward.items() if len(js) == 1 and used.count(js[0]) == 1]
 
 
+def counterpart(state, window):
+    """Number of the saved window that most likely is the given one, or None:
+    it shares a Claude or tmux session, or else has the same name."""
+    def sessions(w):
+        return {(k, BY_KEY[k].identity(d)) for *_, t in all_terminals({"windows": [w]})
+                for k, d in all_programs(t) if k in ("claude", "tmux")}
+
+    wanted = sessions(window)
+    shared = [len(wanted & sessions(w)) for w in state["windows"]]
+    if any(shared):
+        return shared.index(max(shared))
+    return next((i for i, w in enumerate(state["windows"])
+                 if w.get("name") and w["name"] == window.get("name")), None)
+
+
 def carry_over(old, new):
     """Copy names and custom commands from the previous save into a fresh one.
 

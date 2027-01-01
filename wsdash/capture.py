@@ -71,14 +71,15 @@ def enrich(term, ctx):
 
 
 def capture():
-    """Returns {"windows", "keys", "problems", "warnings", "ctx"}.
+    """Returns {"windows", "keys", "partial", "problems", "warnings", "ctx"}.
 
     keys: one value per window that stays the same while the window is open.
+    partial: the keys of windows of which some terminals cannot be seen.
     problems: reasons why the result is incomplete; warnings: minor remarks.
     """
     procs = P.read_all()
     ctx = Context(procs)
-    windows, keys, problems, warnings = [], [], [], []
+    windows, keys, partial, problems, warnings = [], [], set(), [], []
     for name, error in ctx.errors.items():
         problems.append(f"無法讀取 {name}：{error}")
     answered = set()
@@ -96,11 +97,13 @@ def capture():
             continue
         answered.add(answer["pid"])
         for win in answer["windows"]:
+            key = next(t["pid"] for _, t in terminals(win["tabs"][0]["layout"]))
             if win.pop("zoomed", False):
+                partial.add(key)
                 problems.append(f"視窗「{win['name'] or win['auto_name']}」有放大中的窗格，"
                                 "看不到其他窗格；請先還原大小")
             windows.append(win)
-            keys.append(next(t["pid"] for _, t in terminals(win["tabs"][0]["layout"])))
+            keys.append(key)
     for pid in P.terminators(procs):
         if pid not in answered:
             problems.append(f"Terminator（PID {pid}）尚未載入外掛；請在其中開一個新分頁或分割，若仍無效再重新開啟")
@@ -110,7 +113,8 @@ def capture():
                 for text in enrich(term, ctx):
                     warnings.append(f"{w['name'] or w['auto_name']} / "
                                     f"{t['name'] or t['auto_name'] or '(未命名)'}：{text}")
-    return {"windows": windows, "keys": keys, "problems": problems, "warnings": warnings, "ctx": ctx}
+    return {"windows": windows, "keys": keys, "partial": partial, "problems": problems,
+            "warnings": warnings, "ctx": ctx}
 
 
 def new_state(windows):

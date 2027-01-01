@@ -6,6 +6,7 @@ import shlex
 import signal
 import threading
 
+import cairo
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -46,6 +47,10 @@ def clear(container):
 def short(path):
     home = os.path.expanduser("~")
     return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
+
+
+# Only within this program: what is dragged stays in LayoutView.dragged
+DRAG = [Gtk.TargetEntry.new("application/x-wsdash-window", Gtk.TargetFlags.SAME_APP, 0)]
 
 
 class Pane(Gtk.Button):
@@ -128,12 +133,13 @@ class LayoutView(Gtk.Box):
 
     def __init__(self, empty_text, on_select=None, on_delete=None,
                  on_rename=None, on_add_tab=None, on_open=None,
-                 on_delete_tab=None):
+                 on_delete_tab=None, draggable=False):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=14, border_width=12)
         self.set_vexpand(False)  # the panes inside ask for more; stay at the top
         self.empty_text, self.on_select, self.on_delete = empty_text, on_select, on_delete
         self.on_rename, self.on_add_tab, self.on_open = on_rename, on_add_tab, on_open
         self.on_delete_tab = on_delete_tab
+        self.draggable, self.dragged = draggable, None  # (key, copy of the window)
         self.end_rename = lambda revert=False: None  # replaced while a name is typed
         self.signature, self.windows = None, []
         self.panes, self.notebooks, self.titles, self.tab_labels = [], [], [], []
@@ -206,6 +212,23 @@ class LayoutView(Gtk.Box):
             summary.set_visible(folded)
         self.fold_all.set_visible(len(self.keys) > 1)
         self.fold_all.set_label("全部展開" if self.folded >= set(self.keys) else "全部收合")
+
+    def drag_from(self, widget, number, heading):
+        """Let a whole window be dragged by one of its parts."""
+        widget.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, DRAG, Gdk.DragAction.COPY)
+        widget.connect("drag-begin", self.on_drag_begin, number, heading)
+        widget.connect("drag-data-get", lambda _w, _c, data, *_: data.set(data.get_target(), 8, b"1"))
+
+    def on_drag_begin(self, _widget, context, number, heading):
+        # What is running may change before the button is released
+        self.dragged = self.keys[number], copy.deepcopy(self.windows[number])
+        size = heading.get_allocation()
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size.width, size.height)
+        picture = cairo.Context(surface)
+        picture.set_source_rgb(0.04, 0.07, 0.04)
+        picture.paint()
+        heading.draw(picture)
+        Gtk.drag_set_icon_surface(context, surface)
 
     @staticmethod
     def summarize(summary, window, ctx):
@@ -307,6 +330,7 @@ class LayoutView(Gtk.Box):
             notebook = Gtk.Notebook(scrollable=True)
             self.titles.append(title)
             self.tab_widgets.append([])
+            first = len(self.panes)
             for i, t in enumerate(w["tabs"]):
                 text = label()
                 self.tab_labels.append(text)
@@ -357,6 +381,10 @@ class LayoutView(Gtk.Box):
                 fold.connect("clicked", lambda _b, n=n: self.on_fold(n))
             heading.pack_start(fold, True, True, 0)
             self.cards.append((arrow, notebook, summary))
+            if self.draggable:
+                fold.set_tooltip_text("單擊可收合或展開，拖到左邊可加入手動存檔")
+                for part in [fold] + self.panes[first:]:
+                    self.drag_from(part, n, heading)
             if self.on_delete:
                 button = Gtk.Button.new_from_icon_name("user-trash-symbolic", Gtk.IconSize.BUTTON)
                 button.set_relief(Gtk.ReliefStyle.NONE)
@@ -406,6 +434,16 @@ class LayoutView(Gtk.Box):
             grid.attach(a, 0, 0, 1, first)
             grid.attach(b, 0, first, 1, CELLS - first)
         return grid
+
+    def reveal(self, number):
+        """Scroll to a window."""
+        if number < len(self.cards):
+            card = self.cards[number][1].get_parent()
+            where = card.translate_coordinates(self, 0, 0)
+            if where:
+                self.get_ancestor(Gtk.ScrolledWindow).get_vadjustment().clamp_page(
+                    where[1] - 12, where[1] + card.get_allocated_height() + 12)
+        return False
 
     def select(self, index):
         self.selected = index
@@ -862,7 +900,8 @@ class Dashboard(Gtk.ApplicationWindow):
         self.saved_view = LayoutView("還沒有手動存檔。按「儲存現況」記下目前的工作區。",
                                      self.on_select, self.on_delete, self.on_rename, self.on_add_tab,
                                      self.on_open, self.on_delete_tab)
-        self.live_view = LayoutView("沒有可讀取的 Terminator 視窗")
+        self.live_view = LayoutView("沒有可讀取的 Terminator 視窗", draggable=True)
+        self.partial = set()  # running windows that cannot be read completely
         self.live_problems = label("", "error", wrap=True, margin=8, no_show_all=True)
         self.extra = label("", wrap=True, margin=8, selectable=True, no_show_all=True)
         live = box(spacing=0)
@@ -878,10 +917,16 @@ class Dashboard(Gtk.ApplicationWindow):
             head.pack_start(label(title, "column"), False, False, 0)
             if view is self.saved_view:
                 head.pack_start(label("雙擊 tab 或窗格可編輯", "dim"), False, False, 0)
+            else:
+                head.pack_start(label("把視窗拖到左邊可加入存檔", "dim"), False, False, 0)
             head.pack_end(view.fold_all, False, False, 0)
             column.pack_start(head, False, False, 0)
             column.pack_start(scrolled(child), True, True, 0)
             add(column, True, False)
+            if view is self.saved_view:
+                column.drag_dest_set(Gtk.DestDefaults.ALL, DRAG, Gdk.DragAction.COPY)
+                column.connect("drag-data-received", self.on_drop)
+                column.get_style_context().add_class("drop-zone")
         self.auto_label = label("", "dim", margin=6, ellipsize=Pango.EllipsizeMode.END)
         self.stats, self.shown_stats = box(False, 8), None
         self.stats.get_style_context().add_class("stats")
@@ -1014,6 +1059,57 @@ class Dashboard(Gtk.ApplicationWindow):
         # Not now: this runs inside a signal of a button that is being replaced
         GLib.idle_add(show)
 
+    def on_drop(self, *_):
+        dragged, self.live_view.dragged = self.live_view.dragged, None
+        if dragged:  # not now: a question must not hold up the end of the drag
+            GLib.idle_add(lambda: self.take_over(*dragged) and False)
+
+    def take_over(self, key, window):
+        """Put a running window into the save; it has to be applied."""
+        if self.busy or self.editing:
+            return
+        name = S.window_label(window)
+        if self.damaged:
+            self.notify_user("存檔已損壞，請先從「快照…」回復，或移走 " + self.store.path, True)
+            return
+        if key in self.partial:
+            self.notify_user(f"沒有加入「{name}」：有放大中的窗格，看不到其他窗格；請先還原大小。", True)
+            return
+        known = self.state and S.counterpart(self.state, window)
+        answer = 1
+        if known is not None:
+            old = S.window_label(self.state["windows"][known])
+            self.editing = True  # keep the save as it is while asking
+            try:
+                answer = self.ask(
+                    f"存檔裡已經有這個視窗：「{old}」",
+                    "「取代」會更新成執行中的樣子，並盡量保留你取的名稱和自訂指令。\n"
+                    "「另外新增」會保留原本的，但還原時同一個工作可能會開兩次。", "取代", "另外新增")
+            finally:
+                self.editing = False
+            if answer is None:
+                return
+        self.saved_view.end_rename()
+        remarks = []
+        if not self.state:
+            self.state = capture.new_state([])
+        windows = self.state["windows"]
+        if answer == 0:
+            remarks = S.carry_over({"windows": [windows[known]]}, {"windows": [window]})
+            folded = id(windows[known]) in self.saved_view.folded
+            windows[known] = window
+            if folded:
+                self.saved_view.folded.add(id(window))
+        else:
+            windows.append(window)
+            known = len(windows) - 1
+        self.saved_view.selected = None
+        self.edited()
+        GLib.timeout_add(100, self.saved_view.reveal, known)
+        self.notify_user("\n".join(
+            [f"已{'更新' if answer == 0 else '加入'}「{S.window_label(window)}」。"
+             "按「套用編輯」寫入存檔，或按「復原編輯」取消。"] + remarks), bool(remarks))
+
     def on_delete_tab(self, number, tab):
         """Drop a tab from the save, and its window if there is no other."""
         window, view = self.state["windows"][number], self.saved_view
@@ -1063,6 +1159,7 @@ class Dashboard(Gtk.ApplicationWindow):
             problems = [f"無法讀取現況：{found}"]
         else:
             self.ctx, problems = found["ctx"], found["problems"] + found["warnings"]
+            self.partial = found["partial"]
             self.live_view.update(found["windows"], self.ctx, found["keys"])
             self.show_extra()
             self.show_stats(len(found["windows"]))

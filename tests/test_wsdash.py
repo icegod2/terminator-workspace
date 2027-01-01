@@ -289,6 +289,18 @@ class Config(unittest.TestCase):
         self.assertEqual(shlex.split(restore.run_line("/a b", line)), ["cd", "--", "/a b", "&&", "bash", "-ic", line])
 
 
+class Counterpart(unittest.TestCase):
+    def test_found_by_session_then_by_name(self):
+        st = state(window(term(), name="x"), window(term(tmux={"session": "s"}), name="y"),
+                   window(term(claude=claude()), term(tmux={"session": "t"}), name="z"))
+        find = lambda *t, name="": S.counterpart(st, window(*t, name=name))
+        self.assertEqual(find(term(tmux={"session": "s"}), name="x"), 1)
+        self.assertEqual(find(term(claude=claude()), term(tmux={"session": "s"}), term(tmux={"session": "t"})), 2)
+        self.assertEqual(find(term(), name="x"), 0)
+        self.assertIsNone(find(term()))
+        self.assertIsNone(find(term(tmux={"session": "new"}), name="new"))
+
+
 class Commands(TempDirs):
     """Runs the generated scripts on a terminal of their own."""
     command = BY_KEY["command"]
