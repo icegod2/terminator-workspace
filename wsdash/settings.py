@@ -5,7 +5,7 @@ import os
 from . import i18n, theme
 from .store import private_dir, state_dir, write_private
 
-DEFAULTS = {"language": "zh", "theme": "green"}
+DEFAULTS = {"language": "zh", "theme": "nord"}
 ALLOWED = {"language": i18n.LANGUAGES, "theme": theme.THEMES}
 values = dict(DEFAULTS)
 

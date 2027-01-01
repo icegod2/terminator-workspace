@@ -152,7 +152,7 @@ class LayoutView(Gtk.Box):
         self.signature, self.windows = None, []
         self.panes, self.notebooks, self.titles, self.tab_labels = [], [], [], []
         self.selected = None
-        self.keys, self.folded, self.cards = [], set(), []
+        self.keys, self.opened, self.cards = [], set(), []  # folded unless opened
         self.fold_all = Gtk.Button(no_show_all=True)
         self.fold_all.set_relief(Gtk.ReliefStyle.NONE)
         self.fold_all.connect("clicked", self.on_fold_all)
@@ -168,7 +168,7 @@ class LayoutView(Gtk.Box):
 
     def toggle(self, key):
         if key in self.keys:
-            self.folded ^= {key}
+            self.opened ^= {key}
             self.show_folds()
         return False
 
@@ -209,17 +209,17 @@ class LayoutView(Gtk.Box):
         fold.connect("clicked", on_click)
 
     def on_fold_all(self, _button):
-        self.folded = set() if self.folded >= set(self.keys) else set(self.keys)
+        self.opened = set() if self.opened else set(self.keys)
         self.show_folds()
 
     def show_folds(self):
         for key, (arrow, notebook, summary) in zip(self.keys, self.cards):
-            folded = key in self.folded
+            folded = key not in self.opened
             arrow.set_text("▸" if folded else "▾")
             notebook.set_visible(not folded)
             summary.set_visible(folded)
         self.fold_all.set_visible(len(self.keys) > 1)
-        self.fold_all.set_label(tr("全部展開") if self.folded >= set(self.keys) else tr("全部收合"))
+        self.fold_all.set_label(tr("全部收合") if self.opened else tr("全部展開"))
 
     def drag_from(self, widget, number, tab=None):
         """Let a window, or one tab of it, be dragged by a part of it."""
@@ -250,9 +250,9 @@ class LayoutView(Gtk.Box):
         chip.set_visible(bool(busy))
 
     def update(self, windows, ctx, keys=None):
-        """keys identify windows between updates, so that they stay folded."""
+        """keys identify windows between updates, so that they stay open."""
         self.keys = list(keys) if keys is not None else [id(w) for w in windows]
-        self.folded &= set(self.keys)
+        self.opened &= set(self.keys)
         self.windows = windows
         signature = json.dumps([[self.shape(t["layout"]) for t in w["tabs"]] for w in windows])
         if signature != self.signature:
@@ -1040,7 +1040,7 @@ class PreferencesDialog(Gtk.Dialog):
             b.get_style_context().add_class("theme")
             b.remove(b.get_child())
             line = box(False, 10)
-            line.pack_start(label(tr(name)), False, False, 0)
+            line.pack_start(label(name), False, False, 0)
             sample = Gtk.Label()
             sample.set_markup(f'<span background="{colors["bg"]}"> ' + " ".join(
                 f'<span foreground="{colors[c]}">{text}</span>' for c, text in (
@@ -1295,7 +1295,8 @@ class Dashboard(Gtk.ApplicationWindow):
                 (tr("手動存檔（可編輯）"), self.saved_view, self.saved_view, columns.pack1),
                 (tr("執行中（唯讀）"), self.live_view, live, columns.pack2)):
             column = box(spacing=0)
-            head = box(False, margin_start=12, margin_end=12, margin_top=6)
+            head = box(False)
+            head.get_style_context().add_class("band")
             head.set_size_request(-1, 30)
             name = label(title, "column")
             head.pack_start(name, False, False, 0)
@@ -1314,6 +1315,7 @@ class Dashboard(Gtk.ApplicationWindow):
                 column.connect("drag-motion", self.on_drag_motion)
                 column.connect("drag-leave", self.on_drag_leave)
                 column.get_style_context().add_class("drop-zone")
+                column.get_style_context().add_class("side-saved")
         self.work = WorkList(self.on_work, self.on_work, self.on_work_session)
         self.work_problems = label("", "error", wrap=True, margin=8, no_show_all=True)
         work = box(spacing=0)
@@ -1410,7 +1412,6 @@ class Dashboard(Gtk.ApplicationWindow):
                 self.notify_user(str(e), True)
             else:
                 self.info.hide()
-            self.saved_view.folded = set()
             self.load(True)
         self.listed = None  # show what is active, also after "cancel"
         self.show_saves()
@@ -1437,7 +1438,6 @@ class Dashboard(Gtk.ApplicationWindow):
         except OSError as e:
             self.notify_user(tr("沒有刪除：{}", e), True)
             return
-        self.saved_view.folded = set()
         self.load(True)
         self.notify_user(tr("已刪除「{}」，可從「快照管理」找回。", title))
 
@@ -1457,7 +1457,7 @@ class Dashboard(Gtk.ApplicationWindow):
     def load(self, other=False):
         """Read the save again; other: it is a different one than before."""
         self.saved_view.end_rename()
-        folds = [id(w) in self.saved_view.folded for w in (self.state or {"windows": []})["windows"]]
+        before = [] if other else (self.state or {"windows": []})["windows"]
         try:
             self.state, self.digest = self.store.load()
             self.damaged = False
@@ -1465,19 +1465,28 @@ class Dashboard(Gtk.ApplicationWindow):
             self.state, self.digest, self.damaged = None, self.store.digest(), True
             self.notify_user(tr("無法讀取存檔：{}。可從「快照管理」回復舊版。", e), True)
         self.original = copy.deepcopy(self.state)
-        windows = (self.state or {"windows": []})["windows"]
-        if len(windows) == len(folds) and not other:  # most likely the same ones, read again
-            self.saved_view.folded = {id(w) for w, folded in zip(windows, folds) if folded}
+        self.keep_open(self.saved_view.opened, before)
         self.saved_view.selected = None
         self.refresh()
         self.saved_view.select(None)
+
+    def keep_open(self, opened, before):
+        """Open what was open among the windows shown before."""
+        windows = (self.state or {"windows": []})["windows"]
+        if len(windows) == len(before):  # most likely the same ones, read again
+            self.saved_view.opened = {id(w) for w, b in zip(windows, before) if id(b) in opened}
+        else:
+            names = {S.window_label(b) for b in before if id(b) in opened}
+            self.saved_view.opened = {id(w) for w in windows if S.window_label(w) in names}
 
     def take_edits(self, old):
         """Go on with what was not applied yet in another window."""
         self.places = old.places
         if old.dirty:
             self.state, self.original, self.digest = old.state, old.original, old.digest
-            self.refresh()
+        self.keep_open(old.saved_view.opened, (old.state or {"windows": []})["windows"])
+        self.live_view.opened = set(old.live_view.opened)
+        self.refresh()
 
     def refresh(self):
         windows = self.state["windows"] if self.state else []
@@ -1649,10 +1658,10 @@ class Dashboard(Gtk.ApplicationWindow):
         windows = self.state["windows"]
         if answer == 0:
             remarks = S.carry_over({"windows": [windows[known]]}, {"windows": [window]})
-            folded = id(windows[known]) in self.saved_view.folded
+            opened = id(windows[known]) in self.saved_view.opened
             windows[known] = window
-            if folded:
-                self.saved_view.folded.add(id(window))
+            if opened:
+                self.saved_view.opened.add(id(window))
         else:
             windows.append(window)
             known = len(windows) - 1
@@ -1700,7 +1709,7 @@ class Dashboard(Gtk.ApplicationWindow):
         number = next(i for i, w in enumerate(windows) if w is target)
         page = next(i for i, t in enumerate(target["tabs"]) if t is tab)
         view.selected = None
-        view.folded.discard(id(target))
+        view.opened.add(id(target))
         self.edited()
         view.notebooks[number].set_current_page(page)
         GLib.timeout_add(100, view.reveal, number)

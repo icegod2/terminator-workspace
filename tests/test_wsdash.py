@@ -438,13 +438,13 @@ class Settings(TempDirs):
 
     def test_kept_and_checked(self):
         settings.load()
-        self.assertEqual((i18n.current, theme.current), ("zh", "green"))
+        self.assertEqual((i18n.current, theme.current), ("zh", "nord"))
         settings.change("language", "en")
-        settings.change("theme", "blue")
+        settings.change("theme", "gruvbox")
         settings.values.update(settings.DEFAULTS)
         settings.load()
-        self.assertEqual((i18n.current, theme.current), ("en", "blue"))
-        for text in ("{", "[]", '{"language": ["en"], "theme": "x"}'):
+        self.assertEqual((i18n.current, theme.current), ("en", "gruvbox"))
+        for text in ("{", "[]", '{"language": ["en"], "theme": "green"}'):
             with open(self.dir + "/state/settings.json", "w") as f:
                 f.write(text)
             settings.load()
@@ -459,6 +459,9 @@ class Settings(TempDirs):
             for key in ("text", "main", "dim", "accent", "info", "red"):
                 contrast = (light(colors[key]) + 0.05) / (light(colors["raised"]) + 0.05)
                 self.assertGreater(contrast, 4.5, f"{name} {key}")
+            for key in ("saved", "text", "main", "dim", "accent", "info", "red"):
+                contrast = (light(colors[key]) + 0.05) / (light(colors["saved_bg"]) + 0.05)
+                self.assertGreater(contrast, 4.5, f"{name} {key} on the side of the save")
 
 
 class Splits(unittest.TestCase):

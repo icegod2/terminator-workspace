@@ -349,11 +349,6 @@ ENGLISH = {
     "版本 {}": "Version {}",
     "檢視、編輯、儲存與還原 Terminator 工作區": "See, edit, save and restore Terminator workspaces",
     "設定沒有存下來：{}": "The settings were not stored: {}",
-    "磷光綠": "Phosphor green",
-    "琥珀": "Amber",
-    "冰藍": "Ice blue",
-    "霓虹紫": "Neon purple",
-    "黑白": "Monochrome",
 
     # Command line
     "Terminator 工作區儀表板": "Dashboard for Terminator workspaces",

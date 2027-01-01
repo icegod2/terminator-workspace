@@ -115,6 +115,10 @@ class Dashboard(unittest.TestCase):
         self.addCleanup(self.until, lambda: not self.window.busy, "work in the background ends")
         self.left, self.right = self.window.saved_view, self.window.live_view
         self.until(lambda: len(self.right.cards) == len(self.live), "running windows are shown")
+        for view in (self.left, self.right):  # each starts folded, which most tests have no use for
+            self.assertFalse(loop.call(lambda: any(n.get_visible() for n in view.notebooks)))
+            if view.keys:
+                loop.call(lambda: view.on_fold_all(None))
         self.drawn(self.window)
 
     def start(self):
@@ -358,6 +362,10 @@ class Windows(Dashboard):
         self.click(self.fold(0), dx=12)
         self.becomes([True, True, False], self.folded)
         self.stays(self.folded)
+        self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(0)))
+        self.becomes([True, False], self.folded)
+        self.press("復原編輯")
+        self.becomes([True, True, False], self.folded)
         self.click(self.left.fold_all)
         self.becomes([True] * 3, self.folded)
         self.click(self.left.fold_all)
@@ -601,18 +609,20 @@ class Preferences(Dashboard):
         self.widget(dialog, label="版本 " + ui.__version__)
         color = lambda: self.left.titles[0].get_style_context().get_color(Gtk.StateFlags.NORMAL).to_string()
         before = loop.call(color)
-        self.click(dialog.themes["blue"])
-        self.becomes("rgb(255,209,102)", color)  # at once, behind the dialog
-        self.assertNotEqual(before, "rgb(255,209,102)")
+        self.click(dialog.themes["gruvbox"])
+        self.becomes("rgb(254,128,25)", color)  # at once, behind the dialog
+        self.assertNotEqual(before, "rgb(254,128,25)")
         self.press("關閉", dialog)
         self.closed(dialog)
         with open(os.path.join(os.path.dirname(self.path), "settings.json")) as f:
-            self.assertEqual(json.load(f), {"language": "zh", "theme": "blue"})
+            self.assertEqual(json.load(f), {"language": "zh", "theme": "gruvbox"})
 
     def test_language_keeps_edits(self):
         self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(0)))
         self.becomes(True, lambda: self.window.dirty)
+        loop.call(lambda: self.left.on_fold(0))
         self.choose_language("en")
+        self.becomes([False, True], lambda: [n.get_visible() for n in self.left.notebooks])
         self.becomes(["two", "three"], lambda: [n for n, _ in self.outline()])
         self.assertEqual(len(self.disk()), 3)
         self.press("Apply edits")

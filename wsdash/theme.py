@@ -1,26 +1,33 @@
-"""The look of the dashboard: an old terminal, light on black."""
-from .i18n import noop
+"""The look of the dashboard: a terminal, in one of the well-known color schemes."""
 
 
-def _colors(bg, raised, line, text, main, dim, accent, info, red):
+def _colors(bg, raised, line, text, main, dim, accent, info, red, saved, saved_bg):
     return dict(bg=bg, raised=raised, line=line, text=text, main=main, dim=dim,
-                accent=accent, info=info, red=red)
+                accent=accent, info=info, red=red, saved=saved, saved_bg=saved_bg)
 
 
-# main: what can be pressed or is running; accent: names, edits and busy ones
+# main: what can be pressed or is running; accent: names, edits and busy ones;
+# saved: the side of the save, which must not look like the running one
 THEMES = {
-    "green": (noop("磷光綠"), _colors("#050805", "#0a120b", "#1f4f2a", "#c9f7d3", "#4dff7c",
-                                   "#55a86b", "#ffb000", "#4de8ff", "#ff6b5a")),
-    "amber": (noop("琥珀"), _colors("#0a0600", "#150e03", "#5c3f0a", "#ffe3ad", "#ffb000",
-                                  "#b5822a", "#ff8a4c", "#ffe08a", "#ff5c7a")),
-    "blue": (noop("冰藍"), _colors("#04080d", "#08121b", "#1c4a68", "#cfeaff", "#5cc8ff",
-                                 "#5b96bb", "#ffd166", "#7dffcf", "#ff6b6b")),
-    "purple": (noop("霓虹紫"), _colors("#0b0713", "#150d22", "#4a2c70", "#ecdfff", "#c792ff",
-                                    "#9878c0", "#ff6ac1", "#5ce1e6", "#ff7043")),
-    "mono": (noop("黑白"), _colors("#080808", "#131313", "#444444", "#dddddd", "#c8c8c8",
-                                 "#8f8f8f", "#ffffff", "#b0b0b0", "#ff6b5a")),
+    # In their published colors; those too dark to be read
+    # on their background are a little lighter here
+    "nord": ("Nord", _colors(
+        "#2e3440", "#3b4252", "#4c566a", "#e5e9f0", "#88c0d0", "#99b3cd",
+        "#ebcb8b", "#c4a7bf", "#d9a2a7", "#a3be8c", "#363e45")),
+    "dracula": ("Dracula", _colors(
+        "#282a36", "#2f3241", "#44475a", "#f8f8f2", "#50fa7b", "#919cbf",
+        "#ffb86c", "#8be9fd", "#ff6d6d", "#bd93f9", "#323144")),
+    "gruvbox": ("Gruvbox", _colors(
+        "#282828", "#32302f", "#504945", "#ebdbb2", "#b8bb26", "#a89984",
+        "#fe8019", "#8ec07c", "#fc6c5b", "#83a598", "#2e3130")),
+    "solarized": ("Solarized Dark", _colors(
+        "#002b36", "#073642", "#586e75", "#eee8d5", "#91a319", "#8d9d9e",
+        "#bc9519", "#3faaa2", "#e87a78", "#4fa1db", "#033241")),
+    "catppuccin": ("Catppuccin", _colors(
+        "#1e1e2e", "#262637", "#45475a", "#cdd6f4", "#cba6f7", "#a6adc8",
+        "#fab387", "#89b4fa", "#f38ba8", "#94e2d5", "#262c3a")),
 }
-current = "green"
+current = "nord"
 
 CSS = """
 window, dialog, messagedialog, .background, paned, scrolledwindow, viewport {
@@ -35,6 +42,9 @@ headerbar .subtitle { color: @dim; font-size: 11px; }
 
 button { background-image: none; background-color: @bg; color: @main; border: 1px solid @line;
   border-radius: 0; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; padding: 4px 12px; }
+/* Before the states below, which have the same weight and must win */
+.side-saved button { color: @saved; border-color: alpha(@saved, .42); }
+.band button, .side-saved .card button { background-color: transparent; }
 button:hover { background-color: alpha(@main, .14); border-color: @main; }
 button:active, button:checked { background-color: alpha(@main, .26); }
 button:focus { border-color: @accent; }
@@ -72,6 +82,17 @@ scrollbar slider:hover { background-color: @dim; }
 /* GTK starts it 24 pixels wide, so the sides must stay below that */
 .drag-icon { padding: 4px 10px; border: 1px solid @accent; background-color: @raised; }
 .drop-zone:drop(active) { box-shadow: inset 0 0 0 2px @accent; }
+.band { padding: 5px 12px; background-color: alpha(@main, .2); border-bottom: 2px solid @main; }
+.band .column { padding: 3px 10px; margin-right: 8px; background-color: @main; color: @bg; }
+.side-saved { background-color: @saved_bg; }
+.side-saved .band { background-color: alpha(@saved, .2); border-bottom-color: @saved; }
+.side-saved .band .column { background-color: @saved; }
+.side-saved viewport, .side-saved scrolledwindow { background-color: transparent; }
+.side-saved .card, .side-saved notebook > header { border-color: alpha(@saved, .42); }
+.side-saved .pane { background-color: alpha(@saved, .05); border-color: alpha(@saved, .42); }
+.side-saved .arrow, .side-saved notebook > header tab:checked { color: @saved; }
+.side-saved button:hover:not(.selected) { background-color: alpha(@saved, .14); border-color: @saved; }
+.side-saved .close-tab:hover:not(.selected) { color: @red; border-color: @red; }
 .card { border: 1px solid @line; }
 .card.drop-target { border-color: @accent; background-color: alpha(@accent, .14); }
 .card.current { border-color: @accent; }
