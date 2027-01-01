@@ -1160,13 +1160,15 @@ class Dashboard(Gtk.ApplicationWindow):
 
         self.header = Gtk.HeaderBar(title="Workspace Dashboard", show_close_button=True)
         self.set_titlebar(self.header)
+        self.tools = box(False, 8)  # a line of its own, only in the backup mode
+        self.tools.get_style_context().add_class("tools")
 
         def button(text, handler, end=False, css=None):
             b = Gtk.Button(label=text)
             b.connect("clicked", lambda *_: handler())
             if css:
                 b.get_style_context().add_class(css)
-            (self.header.pack_end if end else self.header.pack_start)(b)
+            (self.tools.pack_end if end else self.tools.pack_start)(b, False, False, 0)
             return b
         modes = box(False, 0)
         modes.get_style_context().add_class("linked")
@@ -1250,6 +1252,7 @@ class Dashboard(Gtk.ApplicationWindow):
         self.stats, self.shown_stats = box(False, 8), None
         self.stats.get_style_context().add_class("stats")
         outer = box(spacing=0)
+        outer.pack_start(self.tools, False, False, 0)
         outer.pack_start(self.hold, False, False, 0)
         outer.pack_start(self.info, False, False, 0)
         outer.pack_start(self.stats, False, False, 0)
@@ -1261,6 +1264,7 @@ class Dashboard(Gtk.ApplicationWindow):
 
         self.load()
         self.show_all()
+        self.backup_mode.grab_focus()
         self.stop = threading.Event()
         threading.Thread(target=self.poll, daemon=True).start()
 
@@ -1749,9 +1753,7 @@ class Dashboard(Gtk.ApplicationWindow):
         self.saved_view.end_rename()
         self.info.hide()
         self.stats.set_visible(not work)
-        for b in (self.save_button, self.restore_button, self.snapshot_button,
-                  self.apply_button, self.undo_button):
-            b.set_visible(not work)
+        self.tools.set_visible(not work)
         self.modes.set_visible_child_name("work" if work else "backup")
         if work:
             self.work.mark(None)

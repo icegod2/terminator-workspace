@@ -38,6 +38,7 @@ scrollbar, scrollbar trough { background-color: transparent; border: none; }
 scrollbar slider { background-color: @line; border-radius: 0; }
 scrollbar slider:hover { background-color: @dim; }
 
+.tools { padding: 8px 12px; border-bottom: 1px solid @line; }
 .stats { padding: 8px 12px; border-bottom: 1px solid @line; }
 .tile { padding: 2px 10px; border: 1px solid @line; }
 .tile .number { font-weight: bold; color: @green; }

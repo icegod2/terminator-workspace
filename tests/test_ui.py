@@ -373,6 +373,7 @@ class Windows(Dashboard):
         self.click(self.tip(delete, self.tab(1, 0)))
         self.becomes(["t2", "t3", "fresh"], lambda: self.outline()[1][1])
         self.becomes(2, lambda: self.left.notebooks[1].get_current_page())
+        loop.call(lambda: self.left.on_fold(0))  # or it is out of sight
         self.click(self.tip(delete, self.tab(2, 0)))  # the only one takes the window along
         self.becomes(["one", "two"], lambda: [n for n, _ in self.outline()])
         self.press("復原編輯")
@@ -471,7 +472,7 @@ class Working(Dashboard):
     def test_pick_panes_and_windows(self):
         self.enter()
         self.assertEqual(self.asked, ["enter"])
-        self.assertFalse(loop.call(self.window.save_button.get_visible))
+        self.assertFalse(loop.call(self.window.save_button.get_mapped))
         self.click(self.list.panes[1001])
         self.becomes(["enter", ("bring", 100)], lambda: self.asked)
         self.becomes([(1, 1001)], lambda: self.shows)
@@ -484,7 +485,19 @@ class Working(Dashboard):
         self.press("備份")
         self.becomes("leave", lambda: self.asked[-1])
         self.becomes(True, self.left.get_mapped)
-        self.assertTrue(loop.call(self.window.save_button.get_visible))
+        self.assertTrue(loop.call(self.window.save_button.get_mapped))
+
+    def test_line_of_tools_belongs_to_the_backup_mode(self):
+        w = self.window
+        shown = lambda: {b.get_mapped() for b in (w.save_button, w.restore_button, w.snapshot_button,
+                                                  w.apply_button, w.undo_button)}
+        self.becomes({True}, shown)
+        self.assertIs(loop.call(w.get_focus), w.backup_mode)  # Enter must not save
+        self.assertGreater(self.place(w.save_button)[1], self.place(w.backup_mode)[1] + 20)
+        self.enter()
+        self.becomes({False}, shown)
+        self.press("備份")
+        self.becomes({True}, shown)
 
     def test_edits_are_kept(self):
         self.click(self.tip("從手動存檔刪除這個 tab（不會關閉執行中的 tab）", self.tab(1, 0)))
