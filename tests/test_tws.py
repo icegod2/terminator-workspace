@@ -449,10 +449,11 @@ class Settings(TempDirs):
         self.assertEqual((i18n.current, theme.current), ("zh", "nord"))
         settings.change("language", "en")
         settings.change("theme", "gruvbox")
+        settings.change("tray", False)
         settings.values.update(settings.DEFAULTS)
         settings.load()
-        self.assertEqual((i18n.current, theme.current), ("en", "gruvbox"))
-        for text in ("{", "[]", '{"language": ["en"], "theme": "green"}'):
+        self.assertEqual((i18n.current, theme.current, settings.values["tray"]), ("en", "gruvbox", False))
+        for text in ("{", "[]", '{"language": ["en"], "theme": "green", "tray": 0}'):
             with open(self.dir + "/state/settings.json", "w") as f:
                 f.write(text)
             settings.load()
@@ -565,6 +566,10 @@ class Install(unittest.TestCase):
             ".config/autostart/io.github.icegod2.TerminatorWorkspace.desktop",
             ".config/terminator/plugins/terminator_workspace.py",
             ".config/systemd/user/tws-autosave.service", ".config/systemd/user/tws-autosave.timer"})
+        login = ".config/autostart/io.github.icegod2.TerminatorWorkspace.desktop"
+        self.assertIn(f'Exec=python3 "{ROOT}/tws.py" gui --hidden\n', once[login])
+        with open(f"{self.home}/{login}", "w") as f:
+            f.write(once[".local/share/applications/io.github.icegod2.TerminatorWorkspace.desktop"])  # as 1.1 did
         self.run_it()
         self.assertEqual(self.files(), once)
         saves = self.home + "/.local/state/terminator-workspace"

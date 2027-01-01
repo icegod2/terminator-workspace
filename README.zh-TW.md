@@ -24,14 +24,14 @@ Terminator Workspace 是 [Terminator](https://github.com/gnome-terminator/termin
 | Python | 3.10 以上 |
 | Terminator | 2.1 |
 | 必要套件 | GTK 3、PyGObject、pycairo、configobj、dbus-python（均為 Terminator 的相依套件，通常已安裝） |
-| 選用套件 | `tmux`；`gir1.2-wnck-3.0`（工作模式所需） |
+| 選用套件 | `tmux`；`gir1.2-wnck-3.0`（工作模式所需）；`gir1.2-ayatanaappindicator3-0.1`（頂端列圖示所需） |
 
 支援 X11 與 Wayland 桌面環境。於 Wayland 使用工作模式時，Terminator 須透過 XWayland 執行，詳見[於 Wayland 使用工作模式](#於-wayland-使用工作模式)；其餘功能不受此限制。
 
 本專案於 Ubuntu 22.04（GNOME，X11 與 Wayland）開發與測試，尚未於其他發行版驗證。Ubuntu 與 Debian 可使用下列指令安裝所有相依套件：
 
 ```bash
-sudo apt install git terminator tmux python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-configobj python3-dbus gir1.2-wnck-3.0
+sudo apt install git terminator tmux python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-configobj python3-dbus gir1.2-wnck-3.0 gir1.2-ayatanaappindicator3-0.1
 ```
 
 ## 安裝
@@ -63,7 +63,7 @@ cd terminator-workspace
 
 | 選項 | 說明 |
 |---|---|
-| `--autostart` | 登入桌面時自動啟動，不另行詢問 |
+| `--autostart` | 登入桌面時自動啟動，僅顯示頂端列圖示，不另行詢問 |
 | `--no-autostart` | 停用登入時自動啟動，不另行詢問 |
 | `--plugin-only` | 僅安裝 Terminator 外掛 |
 | `--uninstall` | 移除所有安裝項目，保留存檔 |
@@ -169,11 +169,19 @@ Wayland 不允許程式移動其他程式的視窗，因此主視窗與 Terminat
 - 設定 SSH 主機後，所有指令均於遠端執行。主機可使用 `user@server`、`~/.ssh/config` 中的名稱，或 `ssh://user@server:2222` 格式；遠端須具備 `bash` 與 `base64`。
 - 儲存時會記錄前景程式供參考，但未經使用者確認，不會於還原時自動執行；SSH 連線亦不會自動重新建立。
 
+### 頂端列圖示
+
+程式執行時會於桌面頂端列顯示圖示，其選單可開啟主視窗、切換至執行中的視窗、儲存、還原與結束程式。由選單切換視窗時不會改變視窗的位置與大小；Wayland 的限制與工作模式相同。
+
+關閉主視窗後，程式仍於頂端列繼續執行；如需完全結束，請選擇圖示選單的「結束」。此功能可於設定中停用，停用後關閉主視窗即結束程式。
+
+Ubuntu 預設支援此功能，其他 GNOME 桌面須安裝 AppIndicator 擴充功能。桌面不支援時，關閉主視窗即結束程式。
+
 ### 設定
 
 ![設定](docs/settings-zh.png)
 
-標題列右側的齒輪按鈕可設定介面語言（繁體中文、英文）與配色（Nord、Dracula、Gruvbox、Solarized Dark、Catppuccin），並顯示版本資訊。變更立即生效並自動保存。首次啟動時依系統語言決定介面語言，預設配色為 Nord。
+標題列右側的齒輪按鈕可設定介面語言（繁體中文、英文）與配色（Nord、Dracula、Gruvbox、Solarized Dark、Catppuccin），以及是否顯示頂端列圖示，並顯示版本資訊。變更立即生效並自動保存。首次啟動時依系統語言決定介面語言，預設配色為 Nord。
 
 ## 儲存機制
 
@@ -221,7 +229,7 @@ Wayland 不允許程式移動其他程式的視窗，因此主視窗與 Terminat
 | `active` | 目前選取的手動存檔 |
 | `auto.json` | 自動儲存 |
 | `snapshots/` | 快照 |
-| `settings.json` | 語言與配色 |
+| `settings.json` | 語言、配色與頂端列圖示 |
 | `run/` | 還原時產生的設定與腳本；對應的 Terminator 結束後，於後續還原時清除 |
 
 ## 已知限制

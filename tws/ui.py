@@ -14,11 +14,13 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import __version__, autosave, capture, desktop, i18n, procs, restore  # noqa: E402
-from . import session, settings, store as S, theme  # noqa: E402
+from . import session, settings, store as S, theme, tray  # noqa: E402
 from .i18n import noop, tr  # noqa: E402
 from .providers import BY_KEY, PROVIDERS, Context, validate_programs  # noqa: E402
 
 INTERVAL = 2.0
+HIDDEN_INTERVAL = 5.0  # while only the icon in the top bar is shown
+WAIT_FOR_TRAY = 10000  # milliseconds, after a start with the icon only
 CELLS = 20  # resolution of the split drawing
 EDGE = 60  # how near to an edge a drag scrolls
 
@@ -1050,6 +1052,13 @@ class PreferencesDialog(Gtk.Dialog):
             b.connect("toggled", self.on_choose, "theme", key)
             area.add(b)
 
+        area.add(label(tr("頂端列"), "column", margin_top=8))
+        why = tray.missing(parent.get_application().tray)
+        self.tray = Gtk.CheckButton(label=tr("在頂端列顯示圖示；關閉視窗後繼續執行"),
+                                    active=settings.values["tray"], sensitive=not why, tooltip_text=why or None)
+        self.tray.connect("toggled", self.on_tray)
+        area.add(self.tray)
+
         area.add(label(tr("關於"), "column", margin_top=8))
         area.add(label("Terminator Workspace", "heading"))
         area.add(label(tr("版本 {}", __version__), selectable=True, can_focus=False))
@@ -1067,15 +1076,22 @@ class PreferencesDialog(Gtk.Dialog):
     def on_choose(self, button, what, key):
         if not button.get_active() or settings.values[what] == key:
             return
-        try:
-            settings.change(what, key)
-        except OSError as e:
-            self.error.set_text(tr("設定沒有存下來：{}", e))
-            self.error.show()
+        self.change(what, key)
         if what == "theme":
             self.get_transient_for().get_application().paint()
         else:
             self.response(Gtk.ResponseType.CLOSE)
+
+    def on_tray(self, button):
+        self.change("tray", button.get_active())
+        self.get_transient_for().get_application().show_tray()
+
+    def change(self, what, value):
+        try:
+            settings.change(what, value)
+        except OSError as e:
+            self.error.set_text(tr("設定沒有存下來：{}", e))
+            self.error.show()
 
 
 class SaveDialog(Gtk.Dialog):
@@ -1261,7 +1277,7 @@ class Dashboard(Gtk.ApplicationWindow):
         self.settings_button.connect("clicked", lambda *_: self.on_settings())
         self.header.pack_end(self.settings_button)
         self.work_mode.connect("toggled", lambda *_: self.on_mode())
-        self.places, self.waiting = {}, None
+        self.places, self.names, self.waiting = {}, [], None
         self.save_button = button(tr("儲存現況"), self.on_save)
         self.restore_button = button(tr("還原管理"), self.on_restore)
         self.snapshot_button = button(tr("快照管理"), self.on_snapshots)
@@ -1327,6 +1343,7 @@ class Dashboard(Gtk.ApplicationWindow):
         self.modes.add_named(scrolled(work), "work")
         self.auto_label = label("", "dim", margin=6, ellipsize=Pango.EllipsizeMode.END)
         self.desktop = None  # while in the work mode
+        self.place = None  # where it was before it was hidden
         self.short_title = label("", "heading", visible=True, ellipsize=Pango.EllipsizeMode.END)
         self.stats, self.shown_stats = box(False, 8), None
         self.stats.get_style_context().add_class("stats")
@@ -1342,7 +1359,8 @@ class Dashboard(Gtk.ApplicationWindow):
         self.connect("notify::is-active", self.on_active)
 
         self.load()
-        self.show_all()
+        self.header.show_all()
+        outer.show_all()  # the window itself is shown by open()
         self.backup_mode.grab_focus()
         self.stop = threading.Event()
         threading.Thread(target=self.poll, daemon=True).start()
@@ -1777,7 +1795,7 @@ class Dashboard(Gtk.ApplicationWindow):
             except Exception as e:
                 found = e
             GLib.idle_add(self.on_live, found)
-            self.stop.wait(INTERVAL)
+            self.stop.wait(INTERVAL if self.get_visible() else HIDDEN_INTERVAL)
 
     def on_live(self, found):
         if self.stop.is_set():
@@ -1794,6 +1812,8 @@ class Dashboard(Gtk.ApplicationWindow):
             self.work.update(found["windows"], found["keys"], found["places"],
                              found["background"], self.ctx)
             self.show_opened()
+            self.names = [S.window_label(w) for w in found["windows"]]
+            self.get_application().show_tray()
         self.live_problems.set_text("\n".join(f"⚠ {p}" for p in problems))
         self.live_problems.set_visible(bool(problems))
         self.work_problems.set_text(self.live_problems.get_text())
@@ -1871,17 +1891,24 @@ class Dashboard(Gtk.ApplicationWindow):
         if self.desktop and self.is_active():
             self.desktop.accompany()
 
+    def find(self, where, place):
+        """The X window of a running window, or None after telling why not."""
+        xid = where.find(place)
+        if xid is None and session.wayland() and not place["xid"]:
+            self.notify_user(tr("這個 Terminator 以 Wayland 方式執行，不能移到右邊。請執行 ./install.sh，關閉它的所有視窗後再重新開啟。"), True)
+            return None
+        if xid is None:
+            self.notify_user(tr("無法確定是桌面上的哪一個視窗。請執行 ./install.sh --plugin-only 更新外掛，再重新開啟 Terminator。"), True)
+            return None
+        return xid
+
     def on_work(self, key, shell=None):
         """Put a running window beside the list, with the tab of this shell."""
         place = self.places.get(key)
         if not self.desktop or not place:
             return
-        xid = self.desktop.find(place)
-        if xid is None and session.wayland() and not place["xid"]:
-            self.notify_user(tr("這個 Terminator 以 Wayland 方式執行，不能移到右邊。請執行 ./install.sh，關閉它的所有視窗後再重新開啟。"), True)
-            return
+        xid = self.find(self.desktop, place)
         if xid is None:
-            self.notify_user(tr("無法確定是桌面上的哪一個視窗。請執行 ./install.sh --plugin-only 更新外掛，再重新開啟 Terminator。"), True)
             return
         self.info.hide()
         self.work.mark(key, shell)
@@ -2115,24 +2142,119 @@ class Dashboard(Gtk.ApplicationWindow):
         self.load()
         self.notify_user(tr("已取代「{}」，原本的版本也已建立快照。", self.store.title()))
 
+    # --- top bar
+
+    @staticmethod
+    def questions():
+        return [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.Dialog) and w.get_mapped()]
+
+    def occupied(self):
+        """Whether a dialog is open; it has to be answered first."""
+        return self.busy or bool(self.questions())
+
+    def open(self):
+        """Show the window, where it was if it had been hidden."""
+        place, self.place = self.place, None
+        desktop.present(self)
+        if place:
+            x, y, width, height, maximised = place
+            self.resize(width, height)
+            self.move(x, y)
+            if maximised:
+                self.maximize()
+        for dialog in self.questions():
+            desktop.present(dialog)
+
+    def tray_open(self, then=None):
+        self.open()
+        if then and not self.occupied():
+            then()
+
+    def tray_work(self):
+        # The window must be on the screen before it can be moved
+        self.tray_open(lambda: GLib.timeout_add(100, lambda: self.work_mode.set_active(True) and False))
+
+    def tray_window(self, key):
+        """Go to a running window, without changing where it is."""
+        place = self.places.get(key)
+        if self.desktop:
+            self.on_work(key)
+            return
+        why = desktop.unavailable()
+        if why:
+            self.open()
+            self.notify_user(why, True)
+            return
+        self.realize()  # the time of the X server is asked through it
+        where = desktop.Desktop(self)
+        xid = place and self.find(where, place)
+        if place and xid is None:
+            self.open()  # it tells why
+        elif not place or not where.show(xid):
+            self.open()
+            self.notify_user(tr("找不到這個視窗，可能剛關閉"), True)
+
+    def tray_quit(self):
+        if self.occupied() or self.dirty:
+            self.open()
+        if not self.occupied() and self.settle_edits():
+            self.end()
+            self.destroy()
+
+    def entries(self):
+        """The menu of the icon; see Tray.update()."""
+        windows = [(name, lambda key=key: self.tray_window(key))
+                   for key, name in zip(self.places, self.names)]
+        return [(tr("開啟 dashboard"), self.tray_open),
+                (tr("工作模式"), None if desktop.unavailable() else self.tray_work), None,
+                *(windows or [(tr("沒有可讀取的 Terminator 視窗"), None)]), None,
+                (tr("儲存現況…"), lambda: self.tray_open(self.on_save)),
+                (tr("還原…"), lambda: self.tray_open(self.on_restore)), None,
+                (tr("結束"), self.tray_quit)]
+
     def on_close(self, *_):
         if not self.settle_edits():
             return True
+        if not self.get_application().in_tray():
+            self.end()
+            return False
+        # Goes on in the top bar
+        self.place = (self.desktop and self.desktop.own) or (
+            *self.get_position(), *self.get_size(), self.is_maximized())
+        self.backup_mode.set_active(True)  # puts the windows back
+        self.info.hide()
+        self.hide()
+        return True
+
+    def end(self):
         self.stop.set()
         if self.desktop:
             self.desktop.leave(own=False)
             self.desktop = None
-        return False
 
 
 class App(Gtk.Application):
-    def __init__(self):
+    def __init__(self, hidden=False):
+        """hidden: start with the icon in the top bar only, if there is one."""
         # A separate state folder (used for testing) gets its own instance
         flags = Gio.ApplicationFlags.NON_UNIQUE if os.environ.get("TWS_STATE_DIR") \
             else Gio.ApplicationFlags.FLAGS_NONE
         super().__init__(application_id="io.github.icegod2.TerminatorWorkspace", flags=flags)
 
-        self.provider = None
+        self.provider = self.tray = None
+        self.hidden = hidden
+
+    def in_tray(self):
+        """Whether the icon in the top bar is there to open the window again."""
+        return settings.values["tray"] and not tray.missing(self.tray)
+
+    def dashboard(self):
+        return next((w for w in self.get_windows() if isinstance(w, Dashboard) and not w.stop.is_set()), None)
+
+    def show_tray(self):
+        window = self.dashboard()
+        if window:
+            self.tray.update(settings.values["tray"], window.entries())
 
     def paint(self):
         """Use the chosen colors, also in windows that are open."""
@@ -2144,12 +2266,23 @@ class App(Gtk.Application):
         self.provider.load_from_data(theme.css())
 
     def do_activate(self):
-        window = self.get_active_window()
+        window = self.dashboard()
         if not window:
             settings.load()
             self.paint()
+            self.tray = self.tray or tray.Tray(self.show_tray)
             window = Dashboard(self)
-        window.present()
+            self.show_tray()
+            if self.hidden and settings.values["tray"] and self.tray.library:
+                # The top bar may be ready a little later than this program
+                def look():
+                    if not (self.in_tray() or window.get_visible() or window.stop.is_set()):
+                        window.open()
+                    return False  # only once: the icon is also gone while the screen is locked
+                GLib.timeout_add(WAIT_FOR_TRAY, look)
+                self.hidden = False
+                return
+        window.open()
 
     def rebuild(self, old):
         """Replace the window by one in the language chosen now. Edits, the
@@ -2178,8 +2311,8 @@ class App(Gtk.Application):
             GLib.timeout_add(300, resume)  # once it is where it belongs
 
 
-def run():
+def run(hidden=False):
     # Closing the terminal it was started from must not end the dashboard
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     signal.signal(signal.SIGINT, signal.SIG_DFL)
-    return App().run([])
+    return App(hidden).run([])

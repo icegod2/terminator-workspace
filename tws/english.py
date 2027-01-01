@@ -32,6 +32,18 @@ ENGLISH = {
     "沒有讀到任何 Terminator 視窗，保留原本的存檔": "No Terminator window was found; the save was left as it is",
     "儲存現況": "Save current",
 
+    # Top bar
+    "只顯示頂端列圖示；無法顯示圖示時仍開啟視窗": "show only the icon in the top bar; the window opens if there can be none",
+    "需要 gir1.2-ayatanaappindicator3-0.1（sudo apt install gir1.2-ayatanaappindicator3-0.1）":
+        "Needs gir1.2-ayatanaappindicator3-0.1 (sudo apt install gir1.2-ayatanaappindicator3-0.1)",
+    "這個桌面不顯示頂端列圖示；GNOME 需要 AppIndicator 擴充功能":
+        "This desktop shows no icons in the top bar; GNOME needs the AppIndicator extension",
+    "頂端列": "Top bar",
+    "在頂端列顯示圖示；關閉視窗後繼續執行": "Show an icon in the top bar, and go on there when the window is closed",
+    "開啟 dashboard": "Open the dashboard",
+    "儲存現況…": "Save…",
+    "結束": "Quit",
+
     # Desktop
     "工作模式需要 X11 或 XWayland；請確認沒有設定 GDK_BACKEND=wayland，或在登入時選擇「Ubuntu on Xorg」":
         "The work mode needs X11 or XWayland; make sure that GDK_BACKEND=wayland is not set, or choose “Ubuntu on Xorg” when you log in",

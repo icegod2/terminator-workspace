@@ -21,7 +21,7 @@ t() { if [ "$TWS_LANG" = zh ]; then echo "$1"; else echo "$2"; fi; }
 usage() {
     t "用法：./install.sh [選項]
 
-  --autostart      登入桌面時自動開啟 dashboard，不詢問
+  --autostart      登入桌面時自動啟動，只顯示頂端列圖示，不詢問
   --no-autostart   登入時不要自動開啟，不詢問
   --plugin-only    只安裝 Terminator 外掛
   --uninstall      移除安裝的所有項目，保留存檔
@@ -30,7 +30,7 @@ usage() {
 沒有指定時會詢問；無法詢問時（例如由腳本執行）維持原本的設定。" \
 "Usage: ./install.sh [option]
 
-  --autostart      open the dashboard at login, without asking
+  --autostart      start at login with only the icon in the top bar, without asking
   --no-autostart   do not open it at login, without asking
   --plugin-only    install only the Terminator plugin
   --uninstall      remove everything that was installed, but keep the saves
@@ -252,6 +252,10 @@ fi
 python3 -c 'import gi; gi.require_version("Wnck", "3.0")' 2>/dev/null ||
     t "提醒：工作模式需要 gir1.2-wnck-3.0（sudo apt install gir1.2-wnck-3.0）" \
       "Note: the work mode needs gir1.2-wnck-3.0 (sudo apt install gir1.2-wnck-3.0)"
+python3 -c 'import gi; gi.require_version("AyatanaAppIndicator3", "0.1")' 2>/dev/null ||
+    python3 -c 'import gi; gi.require_version("AppIndicator3", "0.1")' 2>/dev/null ||
+    t "提醒：頂端列圖示需要 gir1.2-ayatanaappindicator3-0.1（sudo apt install gir1.2-ayatanaappindicator3-0.1）" \
+      "Note: the icon in the top bar needs gir1.2-ayatanaappindicator3-0.1 (sudo apt install gir1.2-ayatanaappindicator3-0.1)"
 command -v tmux >/dev/null ||
     t "提醒：沒有 tmux，不能儲存與還原 tmux session（sudo apt install tmux）" \
       "Note: without tmux, no tmux sessions can be saved or restored (sudo apt install tmux)"
@@ -313,19 +317,20 @@ xwayland_on
 if [ "$autostart" = ask ] && [ -t 0 ]; then
     # Enter keeps what is set now
     if [ -e "$login" ]; then current=yes hint="Y/n"; else current=no hint="y/N"; fi
-    read -r -p "$(t "登入桌面時自動開啟 dashboard？" "Open the dashboard at login?") [$hint] " answer || answer=
+    read -r -p "$(t "登入桌面時自動啟動（只顯示頂端列圖示）？" "Start at login, with only the icon in the top bar?") [$hint] " answer || answer=
     case "$answer" in
         [Yy]*) autostart=yes ;;
         [Nn]*) autostart=no ;;
         *) autostart=$current ;;
     esac
 fi
+if [ "$autostart" = ask ] && [ -e "$login" ]; then autostart=yes; fi  # bring it up to date
 case "$autostart" in
     yes)
         mkdir -p "$(dirname "$login")"
-        cp "$entry" "$login"
-        t "已設定登入時自動開啟（取消：./install.sh --no-autostart）" \
-          "The dashboard opens at login (to stop that: ./install.sh --no-autostart)" ;;
+        sed 's/^Exec=.*/& gui --hidden/' "$entry" > "$login"
+        t "已設定登入時自動啟動，只顯示頂端列圖示（取消：./install.sh --no-autostart）" \
+          "It starts at login, with only the icon in the top bar (to stop that: ./install.sh --no-autostart)" ;;
     no)
         rm -f "$login"
         t "登入時不會自動開啟（啟用：./install.sh --autostart）" \

@@ -69,8 +69,41 @@ class FakeDesktop:
 
     own = None
 
+    def show(self, xid):
+        self.asked.append(("show", xid))
+        return True
+
     def leave(self, own=True):
         self.asked.append("leave" if own else "close")
+
+
+class FakeIcons:
+    """Stands in for the library, so that nothing appears in the real top bar."""
+
+    class IndicatorCategory:
+        APPLICATION_STATUS = 0
+
+    class IndicatorStatus:
+        ACTIVE, PASSIVE = "active", "passive"
+
+    class Indicator:
+        menu = status = None
+
+        @classmethod
+        def new(cls, *_):
+            return cls()
+
+        def set_title(self, _title):
+            pass
+
+        def set_secondary_activate_target(self, _item):
+            pass
+
+        def set_menu(self, menu):
+            self.menu = menu
+
+        def set_status(self, status):
+            self.status = status
 
 
 class Dashboard(unittest.TestCase):
@@ -107,6 +140,9 @@ class Dashboard(unittest.TestCase):
                       mock.patch.object(ui.desktop, "unavailable", lambda: ""),
                       mock.patch.object(ui.desktop, "Desktop", lambda window: FakeDesktop(self.asked)),
                       mock.patch.object(ui, "Context", lambda _procs: self.ctx),
+                      mock.patch.object(ui.tray, "library", lambda: self.icons),
+                      mock.patch.object(ui.tray, "watch", lambda changed: changed(True)),
+                      mock.patch.object(ui, "HIDDEN_INTERVAL", 0.15),
                       mock.patch.object(ui, "INTERVAL", 0.15)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -124,7 +160,10 @@ class Dashboard(unittest.TestCase):
                 loop.call(lambda: view.on_fold_all(None))
         self.drawn(self.window)
 
+    icons = None  # most tests have no top bar
+
     def start(self):
+        app.tray = None
         app.activate()
         return app.get_active_window()
 
@@ -626,7 +665,7 @@ class Preferences(Dashboard):
         self.press("關閉", dialog)
         self.closed(dialog)
         with open(os.path.join(os.path.dirname(self.path), "settings.json")) as f:
-            self.assertEqual(json.load(f), {"language": "zh", "theme": "gruvbox"})
+            self.assertEqual(json.load(f), {"language": "zh", "theme": "gruvbox", "tray": True})
 
     def test_language_keeps_edits(self):
         self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(0)))
@@ -653,6 +692,110 @@ class Preferences(Dashboard):
         self.widget(self.window, label="Background tmux")
         self.assertLessEqual(narrow, ui.desktop.WIDTH)  # or it would cover a part of the window beside it
         self.assertLessEqual(loop.call(lambda: self.window.get_preferred_width()[0]), ui.desktop.WIDTH)
+
+
+class TopBar(Dashboard):
+    icons = FakeIcons
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(ui.settings.values.update, ui.settings.DEFAULTS)
+
+    def items(self):
+        return {i.get_label(): i for i in app.tray.icon.menu.get_children() if i.get_label()}
+
+    def choose(self, text):
+        self.until(lambda: text in self.items(), "it is in the menu")
+        loop.call(lambda: self.items()[text].activate())
+
+    def hide(self):
+        loop.call(self.window.close)
+        self.until(lambda: not self.window.get_mapped(), "the window is hidden")
+
+    def test_close_and_open(self):
+        size = loop.call(self.window.get_size)
+        self.hide()
+        self.assertFalse(self.window.stop.is_set())
+        self.live.append(window(term(), name="new one"))
+        self.choose("new one")  # it is still kept up to date
+        self.becomes(("show", 102), lambda: self.asked and self.asked[-1])
+        self.assertFalse(loop.call(self.window.get_mapped))
+        self.choose("開啟 dashboard")
+        self.until(self.window.get_mapped, "the window is back")
+        self.becomes(tuple(size), lambda: tuple(self.window.get_size()))
+
+    def test_menu_is_only_replaced_if_it_changed(self):
+        self.until(lambda: "live" in self.items(), "the windows are listed")
+        before = app.tray.icon.menu
+        time.sleep(0.5)
+        self.assertIs(app.tray.icon.menu, before)
+
+    def test_work_mode(self):
+        self.hide()
+        self.choose("工作模式")
+        self.until(lambda: "enter" in self.asked, "the work mode is on")
+        self.choose("live")
+        self.becomes(("bring", 100), lambda: self.asked[-1])
+        self.hide()
+        self.assertEqual(self.asked[-1], "leave")  # the windows are put back
+        self.assertTrue(loop.call(self.window.backup_mode.get_active))
+
+    def test_save_from_the_menu(self):
+        self.hide()
+        self.choose("儲存現況…")
+        dialog = self.dialog(ui.SaveDialog)
+        self.choose("結束")  # not before the question is answered
+        time.sleep(0.3)
+        self.assertFalse(self.window.stop.is_set())
+        self.press("取消", dialog)
+        self.closed(dialog)
+
+    def test_quit_asks_about_edits(self):
+        self.click(self.tip("從手動存檔刪除這個視窗（不會關閉執行中的視窗）", self.left.card(0)))
+        self.until(lambda: self.window.dirty, "it is edited")
+        self.choose("結束")
+        self.press("取消", self.dialog(Gtk.MessageDialog))
+        time.sleep(0.2)
+        self.assertFalse(self.window.stop.is_set())
+        self.choose("結束")
+        self.press("放棄編輯", self.dialog(Gtk.MessageDialog))
+        self.until(self.window.stop.is_set, "it ends")
+        self.assertEqual(len(self.disk()), 3)
+
+    def test_without_icon_closing_ends_it(self):
+        self.click(self.window.settings_button)
+        dialog = self.dialog(ui.PreferencesDialog)
+        self.click(dialog.tray)
+        self.becomes("passive", lambda: app.tray.icon.status)
+        self.press("關閉", dialog)
+        self.closed(dialog)
+        loop.call(self.window.close)
+        self.until(self.window.stop.is_set, "it ends")
+
+    def test_the_desktop_shows_no_icons(self):
+        loop.call(lambda: app.tray.on_watch(False))
+        loop.call(self.window.close)
+        self.until(self.window.stop.is_set, "it ends")
+
+    def start_hidden(self):
+        loop.call(self.end)
+        self.until(lambda: not app.get_windows(), "the other one is gone")
+        app.hidden = True
+        self.window = loop.call(lambda: self.start() or app.dashboard())
+
+    def test_start_with_the_icon_only(self):
+        with mock.patch.object(ui, "WAIT_FOR_TRAY", 300):
+            self.start_hidden()
+            time.sleep(0.6)
+            self.assertFalse(loop.call(self.window.get_mapped))
+            self.choose("開啟 dashboard")
+            self.until(self.window.get_mapped, "the window opens")
+
+    def test_start_where_no_icons_are_shown(self):
+        with mock.patch.object(ui, "WAIT_FOR_TRAY", 300), mock.patch.object(ui.tray, "watch", lambda _changed: None):
+            self.start_hidden()
+            self.assertFalse(loop.call(self.window.get_mapped))
+            self.until(self.window.get_mapped, "the window opens after all")
 
 
 class Dragging(Dashboard):

@@ -24,14 +24,14 @@ Terminator Workspace is a workspace manager for the [Terminator](https://github.
 | Python | 3.10 or later |
 | Terminator | 2.1 |
 | Required packages | GTK 3, PyGObject, pycairo, configobj, dbus-python (all dependencies of Terminator, and usually already installed) |
-| Optional packages | `tmux`; `gir1.2-wnck-3.0` (required for work mode) |
+| Optional packages | `tmux`; `gir1.2-wnck-3.0` (required for work mode); `gir1.2-ayatanaappindicator3-0.1` (required for the top bar icon) |
 
 X11 and Wayland desktops are supported. On Wayland, work mode requires Terminator to run through XWayland; see [Work mode on Wayland](#work-mode-on-wayland). All other features are unaffected by this requirement.
 
 The project is developed and tested on Ubuntu 22.04 (GNOME, X11 and Wayland) and has not been verified on other distributions. On Ubuntu and Debian, all dependencies can be installed with:
 
 ```bash
-sudo apt install git terminator tmux python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-configobj python3-dbus gir1.2-wnck-3.0
+sudo apt install git terminator tmux python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-configobj python3-dbus gir1.2-wnck-3.0 gir1.2-ayatanaappindicator3-0.1
 ```
 
 ## Installation
@@ -63,7 +63,7 @@ After installation, **open a new tab or split** in any running Terminator instan
 
 | Option | Description |
 |---|---|
-| `--autostart` | Launch at login, without prompting |
+| `--autostart` | Launch at login with only the top bar icon, without prompting |
 | `--no-autostart` | Do not launch at login, without prompting |
 | `--plugin-only` | Install the Terminator plugin only |
 | `--uninstall` | Remove all installed components and keep the saves |
@@ -169,11 +169,19 @@ A snapshot is created automatically before a save is replaced, edited or deleted
 - When an SSH host is set, all commands run on the remote host. The host can be given as `user@server`, a name from `~/.ssh/config`, or `ssh://user@server:2222`. The remote host requires `bash` and `base64`.
 - The foreground program is recorded for reference when saving, but is not run on restore unless confirmed by the user. SSH connections are not re-established automatically.
 
+### Top bar icon
+
+While the program is running, an icon is displayed in the top bar of the desktop. Its menu opens the main window, switches to a running window, saves, restores and quits the program. Switching to a window from the menu does not change its position or size. On Wayland, the same requirement applies as for work mode.
+
+After the main window is closed, the program continues to run in the top bar. To end it, select “Quit” in the menu of the icon. The icon can be disabled in the settings; closing the main window then ends the program.
+
+Ubuntu supports the icon by default. Other GNOME desktops require the AppIndicator extension. If the desktop does not support it, closing the main window ends the program.
+
 ### Settings
 
 ![Settings](docs/settings-en.png)
 
-The gear button at the right of the title bar configures the interface language (English or Traditional Chinese) and the color scheme (Nord, Dracula, Gruvbox, Solarized Dark or Catppuccin), and displays the version. Changes take effect immediately and are saved automatically. On first start, the language follows the system locale and the color scheme is Nord.
+The gear button at the right of the title bar configures the interface language (English or Traditional Chinese) and the color scheme (Nord, Dracula, Gruvbox, Solarized Dark or Catppuccin), as well as whether the top bar icon is shown, and displays the version. Changes take effect immediately and are saved automatically. On first start, the language follows the system locale and the color scheme is Nord.
 
 ## Storage
 
@@ -221,7 +229,7 @@ Data is stored in `~/.local/state/terminator-workspace/`:
 | `active` | The selected manual save |
 | `auto.json` | Autosave |
 | `snapshots/` | Snapshots |
-| `settings.json` | Language and color scheme |
+| `settings.json` | Language, color scheme and top bar icon |
 | `run/` | Configuration and scripts generated for a restore; removed by a later restore once the corresponding Terminator has exited |
 
 ## Known limitations

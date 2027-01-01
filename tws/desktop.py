@@ -33,6 +33,28 @@ def unavailable():
     return ""
 
 
+def present(window):
+    """Show a window of our own in front. After a click in the top bar, which
+    GTK does not know about, it would else be left behind the others."""
+    shown = window.get_mapped()
+    window.present()
+    if Gdk.Display.get_default().__class__.__name__ != "X11Display":
+        return
+    gi.require_version("GdkX11", "3.0")
+    from gi.repository import GdkX11
+
+    def focus(*_):
+        if not shown:
+            window.disconnect(handler)
+        surface = window.get_window()
+        surface.focus(GdkX11.x11_get_server_time(surface))
+        return False
+    if shown:
+        focus()
+    else:  # the window manager gives it the keyboard only once it is there
+        handler = window.connect("map-event", focus)
+
+
 def halves(area, width=WIDTH):
     """Split (x, y, width, height) into the list and the place beside it."""
     x, y, w, h = area
@@ -154,6 +176,17 @@ class Desktop:
             wait(lambda: near(tuple(w.get_geometry()), self.work_area or (0, 0, 0, 0)),
                  lambda: done(None))
         wait(lambda: not large(), place)
+
+    def show(self, xid):
+        """Go to a window where it is. Returns whether it is still there."""
+        w = self.windows().get(xid)
+        if not w:
+            return False
+        here = self.screen.get_active_workspace()
+        if w.get_workspace() and here and not w.is_on_workspace(here):
+            w.get_workspace().activate(self.now())
+        w.activate(self.now())
+        return True
 
     def move(self, w, area):
         m = Wnck.WindowMoveResizeMask

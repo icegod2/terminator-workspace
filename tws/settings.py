@@ -1,4 +1,4 @@
-"""What the user chose for the dashboard itself: language and colors."""
+"""What the user chose for the dashboard itself: language, colors, top bar."""
 import json
 import os
 
@@ -12,8 +12,8 @@ def system_language():
     return "zh" if chosen.startswith("zh") else "en"
 
 
-DEFAULTS = {"language": system_language(), "theme": "nord"}
-ALLOWED = {"language": i18n.LANGUAGES, "theme": theme.THEMES}
+DEFAULTS = {"language": system_language(), "theme": "nord", "tray": True}
+ALLOWED = {"language": i18n.LANGUAGES, "theme": theme.THEMES, "tray": (True, False)}
 values = dict(DEFAULTS)
 
 
@@ -36,7 +36,7 @@ def load():
     found = found if isinstance(found, dict) else {}
     for key, default in DEFAULTS.items():
         value = found.get(key)
-        values[key] = value if isinstance(value, str) and value in ALLOWED[key] else default
+        values[key] = value if type(value) is type(default) and value in ALLOWED[key] else default
     _use()
 
 
