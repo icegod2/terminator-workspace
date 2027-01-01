@@ -55,9 +55,22 @@ def toggle():
     terminal.unzoom() if terminal.is_zoomed() else terminal.maximise()
     return True
 
+# As after a click on the label of a tab: no terminal has the keyboard
+def lose():
+    Terminator().windows[0].set_focus(None)
+    return True
+
+def tell():
+    terminal = Terminator().windows and Terminator().windows[0].get_focussed_terminal()
+    with open("focus", "w") as f:
+        f.write(str(terminal.pid if terminal else ""))
+    return True
+
 class Zoom(plugin.Plugin):
     capabilities = ["session"]
     watch = GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, toggle)
+    lose = GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, lose)
+    tell = GLib.timeout_add(50, tell)
 """
 
 
@@ -105,6 +118,10 @@ class RealTerminator(unittest.TestCase):
         return [w for path in glob.glob(os.path.join(self.sockets, "*.sock"))
                 for w in capture.ask(path)["windows"]]
 
+    def focus(self):
+        with open(os.path.join(os.path.dirname(self.sockets), "focus")) as f:
+            return f.read()
+
     def shells(self):
         pids = [t["pid"] for t in self.windows()[0]["tabs"][0]["layout"]["children"]]
         return pids if all(pids) else None
@@ -134,6 +151,13 @@ class RealTerminator(unittest.TestCase):
         with mock.patch.dict(os.environ, TWS_RUNTIME_DIR=self.sockets):
             self.assertTrue(capture.show(self.terminator.pid, shells[1]))
             self.assertFalse(capture.show(self.terminator.pid, 1))
+
+            self.until(lambda: self.focus() == str(shells[1]), "the terminal has the keyboard")
+            self.terminator.send_signal(signal.SIGUSR2)
+            self.until(lambda: self.focus() == "", "no terminal has it")
+            self.assertTrue(capture.focus(self.terminator.pid, found["xid"]))
+            self.until(lambda: self.focus() == str(shells[1]), "the one used last has it again")
+            self.assertFalse(capture.focus(self.terminator.pid, 1))
 
 
 if __name__ == "__main__":

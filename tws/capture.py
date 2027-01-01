@@ -43,11 +43,20 @@ def ask(path, timeout=3.0):
 def show(terminator, shell):
     """Open the tab with this shell. True, False if it is not there, or None
     if the plugin is too old to know how."""
+    return request(terminator, str(shell))
+
+
+def focus(terminator, xid):
+    """Let a terminal in this window have the keyboard, if none has it."""
+    return request(terminator, f"window {xid}")
+
+
+def request(terminator, text):
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(3.0)
             s.connect(os.path.join(runtime_dir(), f"{terminator}.show"))
-            s.sendall(str(shell).encode())
+            s.sendall(text.encode())
             return s.recv(8) == b"ok"
     except (FileNotFoundError, ConnectionRefusedError):
         return None

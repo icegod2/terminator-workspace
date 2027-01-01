@@ -33,9 +33,10 @@ ENGLISH = {
     "儲存現況": "Save current",
 
     # Top bar
+    "錯誤：連不上桌面；請在桌面的終端機執行 tws": "Error: cannot connect to the desktop; run tws in a terminal on the desktop",
     "登入桌面時使用：只顯示頂端列圖示，並等它準備好": "for the login: show only the icon in the top bar, and wait until it is ready",
-    "tws 已在頂端列執行；點選圖示可開啟 dashboard，再執行一次 tws 也可以。":
-        "tws is running in the top bar; click its icon to open the dashboard, or run tws again.",
+    "tws 已在背景執行；點選頂端列的圖示可開啟 dashboard，再執行一次 tws 也可以。":
+        "tws is running in the background; click its icon in the top bar to open the dashboard, or run tws again.",
     "需要 gir1.2-ayatanaappindicator3-0.1（sudo apt install gir1.2-ayatanaappindicator3-0.1）":
         "Needs gir1.2-ayatanaappindicator3-0.1 (sudo apt install gir1.2-ayatanaappindicator3-0.1)",
     "這個桌面不顯示頂端列圖示；GNOME 需要 AppIndicator 擴充功能":

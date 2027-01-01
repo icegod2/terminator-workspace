@@ -2,14 +2,15 @@
 
 Listens on two private Unix sockets. Whoever connects to PID.sock gets one JSON
 document and is disconnected; nothing is read from the client. PID.show takes
-the process id of a shell and opens the tab it is in. That is all: the plugin
+the process id of a shell and opens the tab it is in, or "window" and the number
+of an X window and gives the keyboard to a terminal in it. That is all: the plugin
 cannot be used to type, run or change anything in Terminator.
 """
 import json
 import os
 import socket
 
-from gi.repository import GLib
+from gi.repository import GLib, Gtk
 
 from terminatorlib import plugin
 from terminatorlib.factory import Factory
@@ -48,6 +49,8 @@ def xid(window):
 
 def show(data):
     """Open the tab of the terminal with this shell and focus the terminal."""
+    if data.startswith(b"window ") and data[7:].isdigit():
+        return focus(int(data[7:]))
     if not data.isdigit():
         return False
     terminator = Terminator()
@@ -57,6 +60,25 @@ def show(data):
             terminal.ensure_visible_and_focussed()
             return True
     return False
+
+
+def focus(number):
+    """Let a terminal of the window have the keyboard. After a click on the
+    label of a tab the label has it, and whatever is typed is lost."""
+    window = next((w for w in Terminator().windows if xid(w) == number), None)
+    if not window:
+        return False
+    # Whoever is renaming a tab or searching wants to go on with that
+    if window.get_focussed_terminal() or isinstance(window.get_focus(), Gtk.Entry):
+        return True
+    last, child = window.last_active_term, window.get_child()
+    if Factory().type(child) == "Notebook":
+        last = child.last_active_term.get(child.get_nth_page(child.get_current_page()))
+    visible = list(window.get_visible_terminals())
+    terminal = next((t for t in visible if last and t.uuid == last), visible[0] if visible else None)
+    if terminal:
+        terminal.grab_focus()
+    return bool(terminal)
 
 
 def describe_window(window):

@@ -4,6 +4,7 @@ import json
 import os
 import shlex
 import signal
+import sys
 import threading
 import time
 
@@ -1902,6 +1903,16 @@ class Dashboard(Gtk.ApplicationWindow):
             return None
         return xid
 
+    @staticmethod
+    def focus_terminal(place, xid):
+        """Typing must work at once, whatever was clicked in the window last."""
+        def ask():
+            try:
+                capture.focus(place["terminator"], xid)
+            except OSError:
+                pass  # the window itself is there; a click into it does the same
+        threading.Thread(target=ask, daemon=True).start()
+
     def on_work(self, key, shell=None):
         """Put a running window beside the list, with the tab of this shell."""
         place = self.places.get(key)
@@ -1918,6 +1929,7 @@ class Dashboard(Gtk.ApplicationWindow):
                 self.notify_user(error, True)
         self.desktop.bring(xid, done)
         if shell is None or len(place["shells"]) < 2:
+            self.focus_terminal(place, xid)
             return
 
         def shown(result):
@@ -2193,6 +2205,8 @@ class Dashboard(Gtk.ApplicationWindow):
         elif not place or not where.show(xid):
             self.open()
             self.notify_user(tr("找不到這個視窗，可能剛關閉"), True)
+        else:
+            self.focus_terminal(place, xid)
 
     def tray_quit(self):
         if self.occupied() or self.dirty:
@@ -2278,11 +2292,7 @@ class App(Gtk.Application):
             if wait and settings.values["tray"] and self.tray.library:
                 # The top bar may be ready a little later than this program
                 def look():
-                    if window.get_visible() or window.stop.is_set():
-                        pass
-                    elif self.in_tray():
-                        print(tr("tws 已在頂端列執行；點選圖示可開啟 dashboard，再執行一次 tws 也可以。"), flush=True)
-                    else:
+                    if not (self.in_tray() or window.get_visible() or window.stop.is_set()):
                         window.open()
                     return False  # only once: the icon is also gone while the screen is locked
                 GLib.timeout_add(wait, look)
@@ -2317,6 +2327,9 @@ class App(Gtk.Application):
 
 
 def run(wait=0):
+    if not Gdk.Display.get_default():
+        print(tr("錯誤：連不上桌面；請在桌面的終端機執行 tws"), file=sys.stderr)
+        return 1
     # Closing the terminal it was started from must not end the dashboard
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     signal.signal(signal.SIGINT, signal.SIG_DFL)

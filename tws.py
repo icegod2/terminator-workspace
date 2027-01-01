@@ -32,6 +32,13 @@ def main():
 
     if args.cmd in (None, "gui"):
         from tws import session
+        if not os.environ.pop(session.IN_BACKGROUND, None) and (sys.stdin.isatty() or sys.stdout.isatty()):
+            ended = session.detach([sys.executable, os.path.realpath(__file__), *sys.argv[1:]])
+            if ended:  # it failed, or one that is running already has opened its window
+                print(ended[1], end="", file=sys.stderr)
+                return ended[0]
+            print(tr("tws 已在背景執行；點選頂端列的圖示可開啟 dashboard，再執行一次 tws 也可以。"))
+            return 0
         os.environ.update(session.through_x11(os.environ))  # GTK connects when it is imported
         from tws.ui import run
         # How long to wait for the top bar before the window is opened after all;

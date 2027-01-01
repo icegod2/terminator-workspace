@@ -90,7 +90,7 @@ This removes all components listed above and **preserves the saves**. To remove 
 ### Command line
 
 ```bash
-tws                          # Start with only the top bar icon; if already running, open the main window
+tws                          # Start in the background with only the top bar icon; if already running, open the main window
 tws gui                      # Start and open the main window
 tws save                     # Save all Terminator windows, replacing the selected manual save
 tws save --name NAME         # Save as a new manual save
@@ -172,6 +172,8 @@ A snapshot is created automatically before a save is replaced, edited or deleted
 
 ### Top bar icon
 
+![Top bar icon](docs/tray-en.png)
+
 When started, the program displays only an icon in the top bar of the desktop and does not open the main window. The menu of the icon opens the main window, switches to a running window, saves, restores and quits the program. Switching to a window from the menu does not change its position or size. On Wayland, the same requirement applies as for work mode.
 
 After the main window is closed, the program continues to run in the top bar. To end it, select “Quit” in the menu of the icon. The icon can be disabled in the settings; closing the main window then ends the program.
@@ -231,6 +233,7 @@ Data is stored in `~/.local/state/terminator-workspace/`:
 | `auto.json` | Autosave |
 | `snapshots/` | Snapshots |
 | `settings.json` | Language, color scheme and top bar icon |
+| `tws.log` | Messages and errors when started from a terminal |
 | `run/` | Configuration and scripts generated for a restore; removed by a later restore once the corresponding Terminator has exited |
 
 ## Known limitations

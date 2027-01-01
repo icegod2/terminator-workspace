@@ -732,8 +732,11 @@ class TopBar(Dashboard):
         self.hide()
         self.assertFalse(self.window.stop.is_set())
         self.live.append(window(term(), name="new one"))
-        self.choose("new one")  # it is still kept up to date
-        self.becomes(("show", 102), lambda: self.asked and self.asked[-1])
+        with mock.patch.object(ui.capture, "focus") as focus:
+            self.choose("new one")  # it is still kept up to date
+            self.becomes(("show", 102), lambda: self.asked and self.asked[-1])
+            self.until(lambda: focus.called, "a terminal in it gets the keyboard")
+        self.assertEqual(focus.call_args.args, (1, 102))
         self.assertFalse(loop.call(self.window.get_mapped))
         self.choose("開啟 dashboard")
         self.until(self.window.get_mapped, "the window is back")
@@ -799,10 +802,8 @@ class TopBar(Dashboard):
         self.window = loop.call(lambda: self.start() or app.dashboard())
 
     def test_start_with_the_icon_only(self):
-        with mock.patch("builtins.print") as told:
-            self.start_hidden()
-            time.sleep(0.6)
-        self.assertIn("已在頂端列執行", told.call_args.args[0])
+        self.start_hidden()
+        time.sleep(0.6)
         self.assertFalse(loop.call(self.window.get_mapped))
         loop.call(app.activate)  # as by running tws once more
         self.until(self.window.get_mapped, "the window opens")

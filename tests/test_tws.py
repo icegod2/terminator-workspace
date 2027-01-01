@@ -479,7 +479,29 @@ class Settings(TempDirs):
                 self.assertGreater(contrast, 4.5, f"{name} {key} on the side of the save")
 
 
-class Session(unittest.TestCase):
+class Session(TempDirs):
+    def test_without_a_desktop(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+        # GDK finds the real desktop by this folder as well
+        env.update(XDG_RUNTIME_DIR=self.dir, DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent")
+        res = subprocess.run([sys.executable, ROOT + "/tws.py"], env=env, text=True, capture_output=True,
+                             stdin=subprocess.DEVNULL, timeout=20)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("tws", res.stderr)
+        self.assertNotIn("Traceback", res.stderr)
+
+    def test_background(self):
+        self.assertEqual(session.detach([sys.executable, "-c", "print('why'); raise SystemExit(3)"], 10), (3, "why\n"))
+        self.assertEqual(session.detach([sys.executable, "-c", "print('again')"], 10), (0, "again\n"))
+        told = self.dir + "/told"
+        text = "import os, time; open(%r, 'w').write(f'{os.getpid()} {os.getsid(0)}'); time.sleep(30)" % told
+        self.assertIsNone(session.detach([sys.executable, "-c", text]))
+        with open(told) as f:
+            pid, sid = map(int, f.read().split())
+        self.addCleanup(os.waitpid, pid, 0)
+        self.addCleanup(os.kill, pid, 9)
+        self.assertEqual(pid, sid)  # closing the terminal does not end it
+
     def test_xwayland(self):
         both = {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}
         self.assertEqual(session.through_x11(both), {**both, "GDK_BACKEND": "x11,wayland", "TWS_X11": "1"})
@@ -649,13 +671,12 @@ class Install(unittest.TestCase):
         self.assertTrue(os.path.islink(self.home + "/.local/bin/tws"))
         self.run_it("--uninstall")
 
-    def test_language(self):
-        self.assertIn("Usage:", self.run_it("--help"))
-        self.assertIn("用法：", self.run_it("--help", LANG="zh_TW.UTF-8"))
+    def test_always_in_english(self):
         os.makedirs(self.home + "/.local/state/terminator-workspace")
         with open(self.home + "/.local/state/terminator-workspace/settings.json", "w") as f:
             f.write('{"language": "zh"}')
-        self.assertIn("用法：", self.run_it("--help"))
+        for args in (["--help"], ["--autostart"], [], ["--no-autostart"], ["--uninstall"]):
+            self.assertTrue(self.run_it(*args, LANG="zh_TW.UTF-8").isascii(), args)
 
 
 class Splits(unittest.TestCase):
