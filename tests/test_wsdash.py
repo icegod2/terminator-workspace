@@ -100,7 +100,7 @@ class Store(TempDirs):
     def test_prune_spares_named(self):
         digest = self.store.write(state(window(term())), None, "a")
         self.store.snapshot("重要")
-        with mock.patch.object(S, "KEEP_UNNAMED", 3):
+        with mock.patch.dict(S.KEEP, {"": 3}):
             for i in range(6):
                 digest = self.store.write(state(window(term(), name=str(i))), digest, "x")
         self.assertEqual(len(self.store.snapshots()), 4)
@@ -370,37 +370,52 @@ class Capture(TempDirs):
         self.rows["list-panes"].pop(0)
         self.assertTrue(self.run_auto(store)[0])
 
-    def test_reboot_holds_autosave(self):
+    def test_autosave_never_touches_the_manual_save(self):
+        self.serve(self.answer())
+        store = S.Store()
+        manual = state(window(term("/usr"), name="mine"))
+        store.write(manual, None, "x")
+        with mock.patch.dict(S.KEEP, {"": 2, "auto": 1}):
+            for i in range(4):
+                self.procs[11]["comm"] = f"c{i}"
+                with mock.patch.object(procs, "cwd", lambda pid: f"/cwd{i}"):
+                    self.assertTrue(self.run_auto(store)[0])
+        self.assertEqual(store.load()[0], manual)
+        self.assertEqual([s["kind"] for s in store.snapshots()], ["auto"])
+
+    def test_autosave_keeps_command_from_manual_save(self):
+        self.serve(self.answer())
+        store = S.Store()
+        t = term(tmux={"session": "my s"}, command={"line": "make"})
+        store.write(state(window(t)), None, "x")
+        self.rows["list-panes"] = ["$1 @1 0 1 1 10 /dev/pts/9 1 aaaa,90x30,0,0,0 bash"]
+        self.run_auto(store)
+        two = [x for *_, x in S.all_terminals(store.load(auto=True)[0])][1]
+        self.assertEqual(two["programs"]["command"], {"line": "make"})
+
+    def test_reboot_sets_last_autosave_aside(self):
         self.serve(self.answer())
         store = S.Store()
         old = dict(state(window(term(), name="old")), boot_id="earlier", saved_at="2026-01-01T00:00:00")
-        store.write(old, None, "x")
+        store.write_auto(old, None, "auto", "x")
+        self.assertEqual(autosave.offer(store), old)  # before the first autosave
         for _ in range(3):
-            self.assertFalse(self.run_auto(store)[0])
-        self.assertEqual(store.load()[0], old)
-        snaps = store.snapshots()
-        self.assertEqual([(s["kind"], s["state"]) for s in snaps], [("reboot", old)])
-        autosave.release(store, settle=True)
-        self.assertFalse(self.run_auto(store)[0])
-        autosave.release(store)
-        self.assertTrue(self.run_auto(store)[0])
+            self.run_auto(store)
+        self.assertEqual(autosave.offer(store), old)  # and after it
+        self.assertEqual([(s["kind"], s["state"]) for s in store.snapshots()], [("reboot", old)])
+        self.assertEqual([k for k, _, _ in autosave.sources(store)], ["reboot", "auto"])
+        autosave.restored(store)
+        self.assertIsNone(autosave.offer(store))
+        self.assertEqual(autosave.before_reboot(store), old)
+        self.assertEqual(self.run_auto(store)[1], "剛還原，稍後再存")
 
-    def test_manual_save_after_reboot_keeps_named_snapshot(self):
+    def test_damaged_autosave_is_replaced(self):
         self.serve(self.answer())
         store = S.Store()
-        store.write(dict(state(window(term())), boot_id="earlier"), None, "x")
-        self.assertTrue(capture.save(store)[0])
-        self.assertIn("reboot", [s["kind"] for s in store.snapshots()])
-        self.assertIsNone(autosave.hold_reason(store, store.load()[0]))
-
-    def test_edits_pause_autosave_but_names_do_not(self):
-        store = S.Store()
-        old = state(window(term()))
-        named = state(window(term(command={"line": "make"}), name="x"))
-        autosave.note_edit(store, old, named)
-        self.assertIsNone(autosave.hold_reason(store, dict(named, boot_id=capture.boot_id())))
-        autosave.note_edit(store, old, state(window(term("/usr"))))
-        self.assertTrue(autosave.hold_reason(store, dict(named, boot_id=capture.boot_id())))
+        with open(store.auto_path, "w") as f:
+            f.write("{")
+        self.assertTrue(self.run_auto(store)[0])
+        self.assertTrue(store.load(auto=True)[0])
 
     def test_zoomed_window_needs_consent(self):
         answer = self.answer()

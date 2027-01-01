@@ -1,8 +1,7 @@
-"""Save periodically, but never at the cost of a save that is still needed.
+"""A safety net for unexpected reboots, saved periodically in the background.
 
-Autosave stands back ("is on hold") after a reboot until the workspace of the
-previous boot was restored or dismissed, and after edits that describe
-something else than what is running.
+It lives beside the user's own save and never touches it. The last autosave of
+the previous boot is set aside before the first one of this boot is written.
 """
 import json
 import os
@@ -10,7 +9,7 @@ import re
 import time
 
 from .capture import boot_id, capture, new_state
-from .store import carry_over, private_dir, terminals, write_private
+from .store import Invalid, carry_over, private_dir, write_private
 
 # Restored terminals need a moment before they show what they will run
 SETTLE_SECONDS = 120
@@ -34,11 +33,10 @@ def update(store, **values):
     write_private(_path(store), json.dumps(dict(read(store), **values), ensure_ascii=False) + "\n")
 
 
-def fingerprint(state, names=True):
+def fingerprint(state):
     """What counts as a change. Sizes, titles and foreground programs do not."""
     def programs(entry):
-        found = {k: v for k, v in entry["programs"].items() if k != "tmux"}
-        return found if names else {k: v for k, v in found.items() if k != "command"}
+        return {k: v for k, v in entry["programs"].items() if k != "tmux"}
 
     def terminal(t):
         tmux = t["programs"].get("tmux")
@@ -56,8 +54,7 @@ def fingerprint(state, names=True):
             return terminal(n)
         return [n["type"], [node(c) for c in n["children"]]]
 
-    return json.dumps([[w.get("name") if names else "",
-                        [[t.get("name") if names else "", node(t["layout"])] for t in w["tabs"]]]
+    return json.dumps([[w.get("name"), [[t.get("name"), node(t["layout"])] for t in w["tabs"]]]
                        for w in state["windows"]], sort_keys=True)
 
 
@@ -73,41 +70,52 @@ def from_earlier_boot(state):
     return saved < booted
 
 
-def protect(store, state):
-    """Keep the last save of the previous boot under a name, once per boot."""
-    if from_earlier_boot(state) and read(store).get("protected_boot") != boot_id():
-        store.snapshot(f"重開機前（{str(state.get('saved_at', ''))[:16].replace('T', ' ')}）", "reboot")
-        update(store, protected_boot=boot_id())
-
-
-def hold_reason(store, state):
-    """Why autosave must not replace this state, or None."""
+def before_reboot(store):
+    """What was autosaved last before this boot, or None."""
+    try:
+        state, _ = store.load(auto=True)
+        if state and from_earlier_boot(state):
+            return state  # nothing was autosaved since
+    except (Invalid, OSError):
+        pass
     meta = read(store)
-    if state and from_earlier_boot(state) and meta.get("accepted_boot") != boot_id():
-        return "這是重開機前的存檔，還原或略過之前不會自動覆蓋"
-    return meta.get("paused")
+    if meta.get("rotated_boot") != boot_id():
+        return None
+    return next((s["state"] for s in store.snapshots() if s["path"] == meta.get("rotated_path")), None)
 
 
-def release(store, settle=False):
-    """Saved, restored or dismissed: autosave may go on."""
-    update(store, accepted_boot=boot_id(), paused=None,
-           not_before=time.time() + SETTLE_SECONDS if settle else 0)
+def offer(store):
+    """The state to offer after a reboot, until restored or dismissed."""
+    return None if read(store).get("dismissed_boot") == boot_id() else before_reboot(store)
 
 
-def note_edit(store, old, new):
-    """Names and custom commands survive an autosave; other edits would not."""
-    if not old or fingerprint(old, names=False) != fingerprint(new, names=False):
-        update(store, paused="存檔經過編輯，和執行中的視窗不同")
+def dismiss(store):
+    update(store, dismissed_boot=boot_id())
+
+
+def restored(store):
+    update(store, dismissed_boot=boot_id(), not_before=time.time() + SETTLE_SECONDS)
+
+
+def sources(store):
+    """Everything that can be restored: [(key, label, state)], the user's first."""
+    found = []
+    for key, label, load in (
+            ("manual", "手動存檔", lambda: store.load()[0]),
+            ("reboot", "重開機前的自動儲存", lambda: before_reboot(store)),
+            ("auto", "最近的自動儲存", lambda: store.load(auto=True)[0])):
+        try:
+            state = load()
+        except (Invalid, OSError):
+            continue
+        if state and state["windows"] and not (key == "auto" and from_earlier_boot(state)):
+            when = str(state.get("saved_at", ""))[:16].replace("T", " ")
+            found.append((key, f"{label}（{when}，{len(state['windows'])} 個視窗）", state))
+    return found
 
 
 def run(store):
     """One round. Returns (saved?, explanation)."""
-    old, digest = store.load()
-    if old:
-        protect(store, old)
-    reason = hold_reason(store, old)
-    if reason:
-        return False, f"暫停中：{reason}"
     if time.time() < (read(store).get("not_before") or 0):
         return False, "剛還原，稍後再存"
     found = capture()
@@ -116,12 +124,24 @@ def run(store):
     if found["problems"]:
         return False, "未儲存：" + "；".join(found["problems"])
     state = new_state(found["windows"])
-    if old:
-        carry_over(old, state)
-        if fingerprint(old) == fingerprint(state) and not from_earlier_boot(old):
-            return False, "沒有變動"
-    # A conflict means somebody saved or edited just now; that version stays
-    store.write(state, digest, "自動儲存")
+    try:  # names and commands that only the user's save knows
+        manual, _ = store.load()
+        if manual:
+            carry_over(manual, state)
+    except (Invalid, OSError):
+        pass
+    try:
+        old, _ = store.load(auto=True)
+    except Invalid:
+        os.replace(store.auto_path, store.auto_path + ".damaged")
+        old = None
+    if old and from_earlier_boot(old):
+        path = store.write_auto(state, old, "reboot", "重開機前的自動儲存")
+        update(store, rotated_boot=boot_id(), rotated_path=path)
+    elif old and fingerprint(old) == fingerprint(state):
+        return False, "沒有變動"
+    else:
+        store.write_auto(state, old, "auto", "自動儲存")
     return True, "已儲存"
 
 

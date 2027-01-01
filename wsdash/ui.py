@@ -114,9 +114,9 @@ class Pane(Gtk.Button):
 class LayoutView(Gtk.Box):
     """Windows, tabs and splits, drawn roughly to scale."""
 
-    def __init__(self, empty_text, on_select=None):
+    def __init__(self, empty_text, on_select=None, on_delete=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=10, border_width=8)
-        self.empty_text, self.on_select = empty_text, on_select
+        self.empty_text, self.on_select, self.on_delete = empty_text, on_select, on_delete
         self.signature = None
         self.panes, self.notebooks, self.titles, self.tab_labels = [], [], [], []
         self.selected = None
@@ -164,7 +164,15 @@ class LayoutView(Gtk.Box):
                 grid.set_border_width(6)
                 grid.set_size_request(-1, 190)
                 notebook.append_page(grid, tab)
-            self.pack_start(title, False, False, 0)
+            heading = box(False)
+            heading.pack_start(title, True, True, 0)
+            if self.on_delete:
+                button = Gtk.Button.new_from_icon_name("user-trash-symbolic", Gtk.IconSize.BUTTON)
+                button.set_relief(Gtk.ReliefStyle.NONE)
+                button.set_tooltip_text("從手動存檔刪除這個視窗（不會關閉執行中的視窗）")
+                button.connect("clicked", lambda _b, n=n: self.on_delete(n))
+                heading.pack_end(button, False, False, 0)
+            self.pack_start(heading, False, False, 0)
             self.pack_start(notebook, False, False, 0)
             notebook.show_all()
             if n < len(pages):
@@ -373,31 +381,47 @@ class Editor(Gtk.Box):
 
 
 class RestoreDialog(Gtk.Dialog):
-    def __init__(self, parent, state, ctx):
+    def __init__(self, parent, sources, ctx, key="manual"):
         super().__init__(title="還原工作區", transient_for=parent, modal=True,
                          default_width=780, default_height=520)
+        self.sources, self.ctx = {k: s for k, _, s in sources}, ctx
         self.add_buttons("取消", Gtk.ResponseType.CANCEL, "開啟選取的視窗", Gtk.ResponseType.OK)
         area = self.get_content_area()
         area.set_border_width(10)
         area.set_spacing(8)
         area.add(label("會開啟新的 Terminator 視窗，不會關閉現有視窗。", wrap=True))
-        content = box(spacing=10, border_width=6)
+        self.combo = Gtk.ComboBoxText()
+        for k, text, _ in sources:
+            self.combo.append(k, text)
+        area.add(self.combo)
+        self.content = box(spacing=10, border_width=6)
+        area.pack_start(scrolled(self.content), True, True, 0)
+        self.combo.connect("changed", lambda *_: self.fill())
+        self.combo.set_active_id(key if key in self.sources else sources[0][0])
+        self.show_all()
+
+    @property
+    def state(self):
+        return self.sources[self.combo.get_active_id()]
+
+    def fill(self):
+        clear(self.content)
         self.checks = []
-        for w in restore.plan(state, ctx):
+        for w in restore.plan(self.state, self.ctx):
             check = Gtk.CheckButton(label=w["label"], active=True)
             check.connect("toggled", self.on_toggle)
             self.checks.append(check)
-            content.add(check)
+            self.content.add(check)
             for t in w["tabs"]:
-                content.add(label(t["label"], "heading", margin_start=26))
+                self.content.add(label(t["label"], "heading", margin_start=26))
                 for step in t["terminals"]:
-                    content.add(label(f"{restore.action(step)}\n{short(step['cwd'])}",
-                                      wrap=True, margin_start=42, selectable=True,
-                                      wrap_mode=Pango.WrapMode.WORD_CHAR))
+                    self.content.add(label(f"{restore.action(step)}\n{short(step['cwd'])}",
+                                           wrap=True, margin_start=42, selectable=True,
+                                           wrap_mode=Pango.WrapMode.WORD_CHAR))
                     for note in step["notes"]:
-                        content.add(label(f"⚠ {note}", "error", wrap=True, margin_start=42))
-        area.pack_start(scrolled(content), True, True, 0)
-        self.show_all()
+                        self.content.add(label(f"⚠ {note}", "error", wrap=True, margin_start=42))
+        self.content.show_all()
+        self.set_response_sensitive(Gtk.ResponseType.OK, bool(self.checks))
 
     def selected(self):
         return {i for i, c in enumerate(self.checks) if c.get_active()}
@@ -413,7 +437,7 @@ class SnapshotDialog(Gtk.Dialog):
         super().__init__(title="快照", transient_for=parent, modal=True,
                          default_width=860, default_height=520)
         self.store, self.current = store, current
-        self.add_buttons("關閉", Gtk.ResponseType.CLOSE, "回復成這個版本", self.RESTORE)
+        self.add_buttons("關閉", Gtk.ResponseType.CLOSE, "設為手動存檔", self.RESTORE)
         area = self.get_content_area()
         area.set_border_width(10)
         area.set_spacing(8)
@@ -450,7 +474,8 @@ class SnapshotDialog(Gtk.Dialog):
             content.add(label(snap.get("name") or snap.get("reason") or "快照",
                               "heading" if snap.get("name") else None,
                               ellipsize=Pango.EllipsizeMode.END))
-            content.add(label(f"{when}　{len(snap['state']['windows'])} 個視窗", "dim-label"))
+            kind = {"auto": "自動　", "reboot": "自動　"}.get(snap.get("kind"), "")
+            content.add(label(f"{kind}{when}　{len(snap['state']['windows'])} 個視窗", "dim-label"))
             row.add(content)
             self.list.add(row)
         self.list.show_all()
@@ -522,10 +547,12 @@ class Dashboard(Gtk.ApplicationWindow):
         self.hold = Gtk.InfoBar(message_type=Gtk.MessageType.WARNING, no_show_all=True)
         self.hold_label = label("", wrap=True, visible=True)
         self.hold.get_content_area().add(self.hold_label)
-        self.hold.add_button("恢復自動儲存", 1)
-        self.hold.connect("response", self.on_resume)
+        self.hold.add_button("還原…", 1)
+        self.hold.add_button("不需要", 2)
+        self.hold.connect("response", self.on_offer)
 
-        self.saved_view = LayoutView("還沒有存檔。按「儲存現況」記下目前的工作區。", self.on_select)
+        self.saved_view = LayoutView("還沒有手動存檔。按「儲存現況」記下目前的工作區。",
+                                     self.on_select, self.on_delete)
         self.live_view = LayoutView("沒有可讀取的 Terminator 視窗")
         self.live_problems = label("", "error", wrap=True, margin=8, no_show_all=True)
         self.extra = label("", wrap=True, margin=8, selectable=True, no_show_all=True)
@@ -533,12 +560,13 @@ class Dashboard(Gtk.ApplicationWindow):
         for w in (self.live_problems, self.live_view, self.extra):
             live.add(w)
         columns = Gtk.Paned(position=620)
-        for title, child, add in (("上次存檔（可編輯）", self.saved_view, columns.pack1),
+        for title, child, add in (("手動存檔（可編輯）", self.saved_view, columns.pack1),
                                   ("執行中（唯讀）", live, columns.pack2)):
             column = box(spacing=0)
             column.pack_start(label(title, "heading", margin=8), False, False, 0)
             column.pack_start(scrolled(child), True, True, 0)
             add(column, True, False)
+        self.auto_label = label("", "st-off", margin=6, ellipsize=Pango.EllipsizeMode.END)
         self.editor = Editor(self)
         rows = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, position=490)
         rows.pack1(columns, True, False)
@@ -547,6 +575,7 @@ class Dashboard(Gtk.ApplicationWindow):
         outer.pack_start(self.hold, False, False, 0)
         outer.pack_start(self.info, False, False, 0)
         outer.pack_start(rows, True, True, 0)
+        outer.pack_start(self.auto_label, False, False, 0)
         self.add(outer)
         self.connect("delete-event", self.on_close)
 
@@ -579,26 +608,30 @@ class Dashboard(Gtk.ApplicationWindow):
         self.saved_view.update(windows, self.ctx)
         when = str((self.state or {}).get("saved_at", ""))[:19].replace("T", " ")
         self.header.set_subtitle(("● 有未套用的編輯　" if self.dirty else "")
-                                 + (f"儲存於 {when}" if when else "尚無存檔"))
+                                 + (f"手動儲存於 {when}" if when else "尚無手動存檔"))
         for b, on in ((self.apply_button, self.dirty), (self.undo_button, self.dirty),
-                      (self.restore_button, bool(windows)), (self.save_button, True),
+                      (self.restore_button, True), (self.save_button, True),
                       (self.snapshot_button, True)):
             b.set_sensitive(on and not self.busy)
-        self.show_hold()
+        self.show_offer()
 
-    def show_hold(self):
+    def show_offer(self):
+        state = autosave.offer(self.store)
+        if state:
+            when = str(state.get("saved_at", ""))[:16].replace("T", " ")
+            self.hold_label.set_text(f"電腦重新開機過。重開機前最後的自動儲存是 {when}，"
+                                     f"{len(state['windows'])} 個視窗。")
+        self.hold.set_visible(bool(state))
         meta = autosave.read(self.store)
-        reason = autosave.hold_reason(self.store, self.original) if meta.get("last_run") else None
-        self.hold_label.set_text(f"自動儲存已暫停：{reason}。還原或手動儲存後會恢復。")
-        self.hold.set_visible(bool(reason))
         if meta.get("last_run"):
             when = GLib.DateTime.new_from_unix_local(int(meta["last_run"])).format("%m/%d %H:%M")
-            self.header.set_tooltip_text(f"自動儲存 {when}：{meta.get('last_result')}")
+            self.auto_label.set_text(f"背景自動儲存 {when}：{meta.get('last_result')}")
 
-    def on_resume(self, *_):
-        if self.ask("恢復自動儲存？", "下次自動儲存會以執行中的視窗取代目前存檔。"
-                    "目前存檔會保留在快照裡。", "恢復") == 0:
-            autosave.release(self.store)
+    def on_offer(self, _bar, response):
+        if response == 1:
+            self.on_restore("reboot")
+        else:
+            autosave.dismiss(self.store)
             self.refresh()
 
     def edited(self):
@@ -607,6 +640,17 @@ class Dashboard(Gtk.ApplicationWindow):
     def on_select(self, index):
         self.saved_view.select(index)
         self.editor.show_target(list(S.all_terminals(self.state))[index])
+
+    def on_delete(self, number):
+        """Drop a window from the save; like any edit, it has to be applied."""
+        window = self.state["windows"].pop(number)
+        self.saved_view.notebooks.pop(number)  # the others keep their open tab
+        self.saved_view.selected = None
+        self.editor.show_target(None)
+        # Not now: this runs inside a signal of a button that is being replaced
+        GLib.idle_add(lambda: self.edited() and False)
+        self.notify_user(f"已移除視窗 {number + 1}「{S.window_label(window)}」。"
+                         "按「套用編輯」寫入存檔，或按「復原編輯」取消。")
 
     # --- live side
 
@@ -704,7 +748,6 @@ class Dashboard(Gtk.ApplicationWindow):
         while True:
             try:
                 self.digest = self.store.write(self.state, expected, "套用編輯")
-                autosave.note_edit(self.store, self.original, self.state)
             except S.Conflict:
                 answer = self.ask("存檔已被其他程式更新", "覆蓋時，對方的版本會保留在快照裡。",
                                   "放棄我的編輯並重新載入", "用我的編輯覆蓋")
@@ -758,17 +801,21 @@ class Dashboard(Gtk.ApplicationWindow):
                 self.notify_user("沒有儲存：" + "\n".join(problems), True)
         self.background(lambda: capture.save(self.store, partial), done)
 
-    def on_restore(self):
-        if not self.settle_edits() or not self.state:
+    def on_restore(self, key="manual"):
+        if not self.settle_edits():
             return
-        state = copy.deepcopy(self.state)
+        sources = autosave.sources(self.store)
+        if not sources:
+            self.notify_user("還沒有可以還原的存檔。", True)
+            return
 
         def show(ctx):
             if isinstance(ctx, Exception):
                 self.notify_user(f"無法準備還原：{ctx}", True)
                 return
-            dialog = RestoreDialog(self, state, ctx)
+            dialog = RestoreDialog(self, sources, ctx, key)
             ok, selected = dialog.run() == Gtk.ResponseType.OK, dialog.selected()
+            state = dialog.state
             dialog.destroy()
             if ok and selected:
                 # Plan again: something may have started while the dialog was open
@@ -780,7 +827,7 @@ class Dashboard(Gtk.ApplicationWindow):
             if isinstance(result, Exception):
                 self.notify_user(f"還原失敗：{result}", True)
             else:
-                autosave.release(self.store, settle=True)
+                autosave.restored(self.store)
                 self.notify_user("已開啟選取的視窗。")
         self.background(lambda: Context(procs.read_all()), show)
 
@@ -797,12 +844,11 @@ class Dashboard(Gtk.ApplicationWindow):
                 os.replace(self.store.path, self.store.path + ".damaged")
                 self.digest = None
             self.store.write(chosen["state"], self.digest, "回復快照")
-            autosave.update(self.store, paused="存檔是從快照回復的")
         except (S.Conflict, S.Invalid, OSError) as e:
             self.notify_user(f"沒有回復：{e}", True)
             return
         self.load()
-        self.notify_user("已回復快照，原本的存檔也已建立快照。")
+        self.notify_user("已設為手動存檔，原本的版本也已建立快照。")
 
     def on_close(self, *_):
         if not self.settle_edits():

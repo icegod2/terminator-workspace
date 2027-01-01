@@ -1,4 +1,5 @@
 """The saved workspace and its history of snapshots."""
+import contextlib
 import copy
 import fcntl
 import glob
@@ -10,8 +11,9 @@ import time
 
 from .providers import BY_KEY, validate_programs
 
-KEEP_UNNAMED = 50
-KEEP_REBOOT = 10
+# Each kind of snapshot has its own allowance, so that autosaves never push out
+# what the user saved. Snapshots named by the user are kept for good.
+KEEP = {"": 50, "auto": 50, "reboot": 10}
 
 
 class Conflict(Exception):
@@ -252,25 +254,29 @@ def dumps(data):
 
 
 class Store:
+    """current.json belongs to the user: only saving, editing and going back to
+    a snapshot change it. auto.json belongs to autosave."""
+
     def __init__(self, folder=None):
         self.folder = private_dir(folder or state_dir())
         self.path = os.path.join(self.folder, "current.json")
+        self.auto_path = os.path.join(self.folder, "auto.json")
         self.snapshot_dir = private_dir(os.path.join(self.folder, "snapshots"))
 
-    def _read(self):
+    def _read(self, path):
         try:
-            with open(self.path, "rb") as f:
+            with open(path, "rb") as f:
                 data = f.read()
         except FileNotFoundError:
             return None, None
         return data, hashlib.sha256(data).hexdigest()
 
     def digest(self):
-        return self._read()[1]
+        return self._read(self.path)[1]
 
-    def load(self):
+    def load(self, auto=False):
         """(state or None, digest). Raises Invalid for a damaged file."""
-        data, digest = self._read()
+        data, digest = self._read(self.auto_path if auto else self.path)
         if data is None:
             return None, None
         try:
@@ -279,14 +285,13 @@ class Store:
             raise Invalid(f"存檔不是有效的 JSON：{e}")
 
     def write(self, state, expected, reason):
-        """Store a state, keeping the previous one as a snapshot.
+        """Store a state for the user, keeping the previous one as a snapshot.
 
         expected: digest of the version the new state is based on.
         """
         validate(state)
-        with open(os.path.join(self.folder, "lock"), "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            data, digest = self._read()
+        with self._locked():
+            data, digest = self._read(self.path)
             if digest != expected:
                 raise Conflict("存檔已被其他程式更新")
             if data is not None:
@@ -295,6 +300,21 @@ class Store:
             self._prune()
         return self.digest()
 
+    def write_auto(self, state, old, kind, reason):
+        """Replace the autosave. Returns the snapshot made of the old one."""
+        validate(state)
+        with self._locked():
+            path = self._snapshot(old, reason, kind=kind) if old else None
+            write_private(self.auto_path, dumps(state))
+            self._prune()
+        return path
+
+    @contextlib.contextmanager
+    def _locked(self):
+        with open(os.path.join(self.folder, "lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
     def _snapshot(self, state, reason, name="", kind=""):
         base = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() % 10**9:09d}"
         path = os.path.join(self.snapshot_dir, base + ".json")
@@ -302,11 +322,11 @@ class Store:
                                    "reason": reason, "name": name, "kind": kind, "state": state}))
         return path
 
-    def snapshot(self, name, kind=""):
+    def snapshot(self, name):
         state, _ = self.load()
         if state is None:
             raise Invalid("目前沒有存檔")
-        return self._snapshot(state, "手動建立", name, kind)
+        return self._snapshot(state, "手動建立", name)
 
     def snapshots(self):
         """Newest first; damaged files are left out."""
@@ -329,8 +349,7 @@ class Store:
         write_private(path, dumps(snap))
 
     def _prune(self):
-        snaps = self.snapshots()
-        unnamed = [s for s in snaps if not s.get("name")]
-        reboot = [s for s in snaps if s.get("name") and s.get("kind") == "reboot"]
-        for s in unnamed[KEEP_UNNAMED:] + reboot[KEEP_REBOOT:]:
-            os.unlink(s["path"])
+        unnamed = [s for s in self.snapshots() if not s.get("name")]
+        for kind, keep in KEEP.items():
+            for s in [s for s in unnamed if s.get("kind", "") == kind][keep:]:
+                os.unlink(s["path"])

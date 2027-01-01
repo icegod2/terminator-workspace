@@ -118,7 +118,6 @@ def new_state(windows):
 
 def save(store, partial=False):
     """Capture and store. Returns (saved?, problems, warnings)."""
-    from . import autosave
     from .store import carry_over
     found = capture()
     problems, warnings = found["problems"], found["warnings"]
@@ -129,8 +128,6 @@ def save(store, partial=False):
     state = new_state(found["windows"])
     old, digest = store.load()
     if old:
-        autosave.protect(store, old)
         warnings += carry_over(old, state)
     store.write(state, digest, "儲存現況")
-    autosave.release(store)
     return True, problems, warnings
