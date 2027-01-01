@@ -14,8 +14,8 @@ def main():
     parser = argparse.ArgumentParser(prog="tws", description=tr("Terminator 工作區儀表板"))
     parser.add_argument("--version", action="version", version=f"tws {__version__}")
     sub = parser.add_subparsers(dest="cmd")
-    g = sub.add_parser("gui", help=tr("開啟 dashboard（預設）"))
-    g.add_argument("--hidden", action="store_true", help=tr("只顯示頂端列圖示；無法顯示圖示時仍開啟視窗"))
+    g = sub.add_parser("gui", help=tr("直接開啟 dashboard；省略則只顯示頂端列圖示"))
+    g.add_argument("--hidden", action="store_true", help=tr("登入桌面時使用：只顯示頂端列圖示，並等它準備好"))
     s = sub.add_parser("save", help=tr("儲存目前所有 Terminator 視窗"))
     s.add_argument("--name", help=tr("存成新的一份並命名；省略則取代目前選取的手動存檔"))
     s.add_argument("--partial", action="store_true", help=tr("即使有視窗讀不到也儲存"))
@@ -34,7 +34,9 @@ def main():
         from tws import session
         os.environ.update(session.through_x11(os.environ))  # GTK connects when it is imported
         from tws.ui import run
-        return run(getattr(args, "hidden", False))
+        # How long to wait for the top bar before the window is opened after all;
+        # while the desktop starts it may take a moment
+        return run(2000 if args.cmd is None else 10000 if args.hidden else 0)
 
     from tws import autosave
     from tws.store import Conflict, Invalid, Store, outline

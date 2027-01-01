@@ -795,19 +795,23 @@ class TopBar(Dashboard):
     def start_hidden(self):
         loop.call(self.end)
         self.until(lambda: not app.get_windows(), "the other one is gone")
-        app.hidden = True
+        app.wait = 300
         self.window = loop.call(lambda: self.start() or app.dashboard())
 
     def test_start_with_the_icon_only(self):
-        with mock.patch.object(ui, "WAIT_FOR_TRAY", 300):
+        with mock.patch("builtins.print") as told:
             self.start_hidden()
             time.sleep(0.6)
-            self.assertFalse(loop.call(self.window.get_mapped))
-            self.choose("開啟 dashboard")
-            self.until(self.window.get_mapped, "the window opens")
+        self.assertIn("已在頂端列執行", told.call_args.args[0])
+        self.assertFalse(loop.call(self.window.get_mapped))
+        loop.call(app.activate)  # as by running tws once more
+        self.until(self.window.get_mapped, "the window opens")
+        self.hide()
+        self.choose("開啟 dashboard")
+        self.until(self.window.get_mapped, "the window opens")
 
     def test_start_where_no_icons_are_shown(self):
-        with mock.patch.object(ui, "WAIT_FOR_TRAY", 300), mock.patch.object(ui.tray, "watch", lambda _changed: None):
+        with mock.patch.object(ui.tray, "watch", lambda _changed: None):
             self.start_hidden()
             self.assertFalse(loop.call(self.window.get_mapped))
             self.until(self.window.get_mapped, "the window opens after all")

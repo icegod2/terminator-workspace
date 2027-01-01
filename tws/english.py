@@ -33,7 +33,9 @@ ENGLISH = {
     "儲存現況": "Save current",
 
     # Top bar
-    "只顯示頂端列圖示；無法顯示圖示時仍開啟視窗": "show only the icon in the top bar; the window opens if there can be none",
+    "登入桌面時使用：只顯示頂端列圖示，並等它準備好": "for the login: show only the icon in the top bar, and wait until it is ready",
+    "tws 已在頂端列執行；點選圖示可開啟 dashboard，再執行一次 tws 也可以。":
+        "tws is running in the top bar; click its icon to open the dashboard, or run tws again.",
     "需要 gir1.2-ayatanaappindicator3-0.1（sudo apt install gir1.2-ayatanaappindicator3-0.1）":
         "Needs gir1.2-ayatanaappindicator3-0.1 (sudo apt install gir1.2-ayatanaappindicator3-0.1)",
     "這個桌面不顯示頂端列圖示；GNOME 需要 AppIndicator 擴充功能":
@@ -367,7 +369,7 @@ ENGLISH = {
 
     # Command line
     "Terminator 工作區儀表板": "Dashboard for Terminator workspaces",
-    "開啟 dashboard（預設）": "open the dashboard (default)",
+    "直接開啟 dashboard；省略則只顯示頂端列圖示": "open the dashboard (default)",
     "儲存目前所有 Terminator 視窗": "save all Terminator windows",
     "存成新的一份並命名；省略則取代目前選取的手動存檔": "make a new save of this name; without it, replace the chosen save",
     "即使有視窗讀不到也儲存": "save even if some windows cannot be read",

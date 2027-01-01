@@ -44,7 +44,7 @@ cd terminator-workspace
 
 The installer verifies all dependencies first. If any are missing, it lists them and exits without modifying any files. All files are installed in the user's home directory; `sudo` is not required.
 
-After installation, **open a new tab or split** in any running Terminator instance to load the plugin. Then run `tws`, or launch “Terminator Workspace” from the application menu.
+After installation, **open a new tab or split** in any running Terminator instance to load the plugin. Then run `tws`, or launch “Terminator Workspace” from the application menu. Only an icon in the top bar is displayed after starting; click it to open the main window.
 
 > **Note**: The command and the application entry refer directly to this project folder. Do not delete it after installation. If the folder is moved, run `./install.sh` again.
 
@@ -90,7 +90,8 @@ This removes all components listed above and **preserves the saves**. To remove 
 ### Command line
 
 ```bash
-tws                          # Start the graphical interface
+tws                          # Start with only the top bar icon; if already running, open the main window
+tws gui                      # Start and open the main window
 tws save                     # Save all Terminator windows, replacing the selected manual save
 tws save --name NAME         # Save as a new manual save
 tws list [--name NAME]       # Show the contents of a save and the available manual saves
@@ -171,11 +172,11 @@ A snapshot is created automatically before a save is replaced, edited or deleted
 
 ### Top bar icon
 
-While the program is running, an icon is displayed in the top bar of the desktop. Its menu opens the main window, switches to a running window, saves, restores and quits the program. Switching to a window from the menu does not change its position or size. On Wayland, the same requirement applies as for work mode.
+When started, the program displays only an icon in the top bar of the desktop and does not open the main window. The menu of the icon opens the main window, switches to a running window, saves, restores and quits the program. Switching to a window from the menu does not change its position or size. On Wayland, the same requirement applies as for work mode.
 
 After the main window is closed, the program continues to run in the top bar. To end it, select “Quit” in the menu of the icon. The icon can be disabled in the settings; closing the main window then ends the program.
 
-Ubuntu supports the icon by default. Other GNOME desktops require the AppIndicator extension. If the desktop does not support it, closing the main window ends the program.
+Ubuntu supports the icon by default. Other GNOME desktops require the AppIndicator extension. If the desktop does not support it, or if it is disabled in the settings, the main window opens at start and closing it ends the program.
 
 ### Settings
 

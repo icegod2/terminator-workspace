@@ -20,7 +20,6 @@ from .providers import BY_KEY, PROVIDERS, Context, validate_programs  # noqa: E4
 
 INTERVAL = 2.0
 HIDDEN_INTERVAL = 5.0  # while only the icon in the top bar is shown
-WAIT_FOR_TRAY = 10000  # milliseconds, after a start with the icon only
 CELLS = 20  # resolution of the split drawing
 EDGE = 60  # how near to an edge a drag scrolls
 
@@ -2235,15 +2234,16 @@ class Dashboard(Gtk.ApplicationWindow):
 
 
 class App(Gtk.Application):
-    def __init__(self, hidden=False):
-        """hidden: start with the icon in the top bar only, if there is one."""
+    def __init__(self, wait=0):
+        """wait: start with the icon in the top bar only, and open the window
+        if there is none after so many milliseconds; 0 opens it at once."""
         # A separate state folder (used for testing) gets its own instance
         flags = Gio.ApplicationFlags.NON_UNIQUE if os.environ.get("TWS_STATE_DIR") \
             else Gio.ApplicationFlags.FLAGS_NONE
         super().__init__(application_id="io.github.icegod2.TerminatorWorkspace", flags=flags)
 
         self.provider = self.tray = None
-        self.hidden = hidden
+        self.wait = wait
 
     def in_tray(self):
         """Whether the icon in the top bar is there to open the window again."""
@@ -2274,14 +2274,18 @@ class App(Gtk.Application):
             self.tray = self.tray or tray.Tray(self.show_tray)
             window = Dashboard(self)
             self.show_tray()
-            if self.hidden and settings.values["tray"] and self.tray.library:
+            wait, self.wait = self.wait, 0
+            if wait and settings.values["tray"] and self.tray.library:
                 # The top bar may be ready a little later than this program
                 def look():
-                    if not (self.in_tray() or window.get_visible() or window.stop.is_set()):
+                    if window.get_visible() or window.stop.is_set():
+                        pass
+                    elif self.in_tray():
+                        print(tr("tws 已在頂端列執行；點選圖示可開啟 dashboard，再執行一次 tws 也可以。"), flush=True)
+                    else:
                         window.open()
                     return False  # only once: the icon is also gone while the screen is locked
-                GLib.timeout_add(WAIT_FOR_TRAY, look)
-                self.hidden = False
+                GLib.timeout_add(wait, look)
                 return
         window.open()
 
@@ -2312,8 +2316,8 @@ class App(Gtk.Application):
             GLib.timeout_add(300, resume)  # once it is where it belongs
 
 
-def run(hidden=False):
+def run(wait=0):
     # Closing the terminal it was started from must not end the dashboard
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     signal.signal(signal.SIGINT, signal.SIG_DFL)
-    return App(hidden).run([])
+    return App(wait).run([])
