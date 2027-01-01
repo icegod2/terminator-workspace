@@ -289,6 +289,30 @@ class Config(unittest.TestCase):
         self.assertEqual(shlex.split(restore.run_line("/a b", line)), ["cd", "--", "/a b", "&&", "bash", "-ic", line])
 
 
+class Desktop(unittest.TestCase):
+    def test_areas(self):
+        from wsdash import desktop
+        self.assertEqual(desktop.halves((1920, 27, 1920, 1053)),
+                         ((1920, 27, 360, 1053), (2280, 27, 1560, 1053)))
+        self.assertEqual(desktop.halves((0, 0, 600, 400))[0], (0, 0, 300, 400))
+        area = (360, 27, 1560, 1053)
+        self.assertTrue(desktop.near((360, 27, 1551, 1040), area))
+        self.assertFalse(desktop.near((400, 27, 1560, 1053), area))
+        self.assertFalse(desktop.near((360, 27, 800, 600), area))
+
+    def test_which_window(self):
+        from wsdash.desktop import choose
+        a, b = (1, 50, (0, 0, 500, 337), (500, 300)), (2, 50, (9, 9, 500, 337), (500, 300))
+        other = (3, 60, (0, 0, 500, 337), (500, 300))
+        place = {"terminator": 50, "xid": None, "position": [9, 9], "size": [500, 300]}
+        self.assertEqual(choose(place, [a, b, other]), 2)
+        self.assertEqual(choose(place, [a, other]), 1)  # the only one it has
+        self.assertIsNone(choose(place, [a, a]))
+        self.assertIsNone(choose(place, [b, b]))
+        self.assertEqual(choose(dict(place, xid=1), [a, b]), 1)
+        self.assertIsNone(choose(dict(place, xid=3), [a, b, other]))
+
+
 class Splits(unittest.TestCase):
     def test_split_and_remove(self):
         a, b = dict(term("/a", command={"line": "x"}), profile="p"), term("/b")
@@ -494,6 +518,44 @@ class Capture(TempDirs):
             return {"type": "Terminal", "pid": pid, "cwd": "/", "profile": "default", "title": ""}
         w = dict(window(split(t(10), t(20)), name="w"), auto_name="", zoomed=False, **extra)
         return {"protocol": 1, "pid": self.pid, "windows": [w]}
+
+    def test_places_are_told_but_not_saved(self):
+        self.serve(self.answer(xid=77, position=[1, 2], size=[3, 4]))
+        found = capture.capture()
+        self.assertEqual(found["places"], [{"terminator": self.pid, "xid": 77, "position": [1, 2],
+                                            "size": [3, 4], "shells": [10, 20]}])
+        self.assertEqual(capture.unattached(found["ctx"]), [])
+        store = S.Store()
+        capture.save(store)
+        with open(store.path) as f:
+            text = f.read()
+        self.assertNotIn("xid", text)
+        self.assertNotIn("shells", text)
+
+    def test_sessions_shown_nowhere(self):
+        self.rows["list-clients"] = []
+        ctx = capture.Context(self.procs)
+        found, = capture.unattached(ctx)
+        self.assertEqual((found["cwd"], found["programs"]["tmux"]["session"],
+                          found["programs"]["claude"]["session_id"]), ("/cwd31", "my s", B))
+
+    def test_show_asks_the_plugin(self):
+        self.assertIsNone(capture.show(self.pid, 10))  # an older plugin
+        sock = socket.socket(socket.AF_UNIX)
+        sock.bind(f"{self.dir}/rt/{self.pid}.show")
+        sock.listen()
+        self.addCleanup(sock.close)
+        got = []
+
+        def answer():
+            for text in (b"ok", b"no"):
+                c, _ = sock.accept()
+                got.append(c.recv(32))
+                c.sendall(text)
+                c.close()
+        threading.Thread(target=answer, daemon=True).start()
+        self.assertEqual([capture.show(self.pid, n) for n in (10, 99)], [True, False])
+        self.assertEqual(got, [b"10", b"99"])
 
     def test_links_by_pid(self):
         self.serve(self.answer())

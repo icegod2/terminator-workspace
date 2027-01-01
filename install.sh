@@ -67,6 +67,9 @@ for name in map(str, bus.list_names()):
         print("執行中的 Terminator 已重新載入設定；開一個新分頁或分割後，外掛就會啟動")
 PY
 
+python3 -c 'import gi; gi.require_version("Wnck", "3.0")' 2>/dev/null ||
+    echo "提醒：工作模式需要 gir1.2-wnck-3.0（sudo apt install gir1.2-wnck-3.0）"
+
 if [ -z "$plugin_only" ]; then
     mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
     chmod +x "$here/wsdash.py"

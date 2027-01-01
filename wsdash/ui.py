@@ -12,7 +12,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import autosave, capture, procs, restore, store as S, theme  # noqa: E402
+from . import autosave, capture, desktop, procs, restore, store as S, theme  # noqa: E402
 from .providers import BY_KEY, PROVIDERS, Context, validate_programs  # noqa: E402
 
 INTERVAL = 2.0
@@ -58,14 +58,14 @@ class Pane(Gtk.Button):
 
     def __init__(self, on_click, on_double=None, on_menu=None):
         super().__init__()
-        self.double = False
+        self.double, self.editable = False, bool(on_double)
         self.get_style_context().add_class("pane")
         self.content = box(spacing=3, valign=Gtk.Align.CENTER)
         self.add(self.content)
         self.shown = None
         if on_click:
             def on_press(_pane, event):
-                if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
+                if on_menu and event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
                     on_menu(event)
                     return True
                 self.double = event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS and event.button == 1
@@ -73,7 +73,7 @@ class Pane(Gtk.Button):
 
             def on_clicked(_pane):  # when the button is released again
                 double, self.double = self.double, False
-                (on_double if double else on_click)()
+                (on_double if double and on_double else on_click)()
             self.connect("button-press-event", on_press)
             self.connect("clicked", on_clicked)
         else:
@@ -127,7 +127,7 @@ class Pane(Gtk.Button):
             [f"{k}: " + (BY_KEY[k].describe(d) if k == "command" else
                          ", ".join(v for v in d.values() if isinstance(v, str)))
              for k, d in S.all_programs(term) if isinstance(d, dict)] + [term["cwd"]]
-            + (["雙擊可在小視窗編輯，右鍵可分割或刪除"] if self.get_can_focus() else [])))
+            + (["雙擊可在小視窗編輯，右鍵可分割或刪除"] if self.editable else [])))
         self.show_all()
 
 
@@ -494,6 +494,107 @@ class LayoutView(Gtk.Box):
         for i, pane in enumerate(self.panes):
             style = pane.get_style_context()
             (style.add_class if i == index else style.remove_class)("selected")
+
+
+class WorkList(Gtk.Box):
+    """What is running, as a narrow list to pick from."""
+
+    def __init__(self, on_window, on_pane, on_session):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=8)
+        self.on_window, self.on_pane, self.on_session = on_window, on_pane, on_session
+        self.signature, self.folded = None, set()
+        # By key of the window, by shell or session name, by key of the window
+        self.cards, self.panes, self.tab_labels = {}, {}, {}
+        self.shown = None, None  # key and shell of what is beside the list
+        self.empty = label("沒有執行中的 Terminator 視窗或 tmux session", "dim", wrap=True, margin=12)
+
+    def update(self, windows, keys, places, background, ctx):
+        tabs = [[len(list(S.terminals(t["layout"]))) for t in w["tabs"]] for w in windows]
+        sessions = [t["programs"]["tmux"]["session"] for t in background]
+        # Titles change all the time; only their text is replaced, as a list
+        # that is built again would miss a click that is under way
+        signature = json.dumps([tabs, [p["shells"] for p in places], sessions])
+        if signature != self.signature:
+            self.signature = signature
+            self.rebuild(tabs, keys, places, sessions)
+        for key, w, place in zip(keys, windows, places):
+            self.cards[key][2].get_child().set_text(S.window_label(w))
+            for i, (t, name) in enumerate(zip(w["tabs"], self.tab_labels[key])):
+                name.set_text(S.tab_label(t, i))
+                name.set_visible(len(w["tabs"]) > 1 or bool(t.get("name")))
+            terms = [x for t in w["tabs"] for _, x in S.terminals(t["layout"])]
+            for term, shell in zip(terms, place["shells"]):
+                self.panes[shell].show_term(term, ctx)
+        for name, term in zip(sessions, background):
+            self.panes[name].show_term(term, ctx)
+        self.mark(*self.shown)
+
+    def rebuild(self, tabs, keys, places, sessions):
+        clear(self)
+        self.cards, self.panes, self.tab_labels = {}, {}, {}
+        for counts, key, place in zip(tabs, keys, places):
+            content = self.card(key, "", lambda key=key: self.on_window(key))
+            shells, self.tab_labels[key] = iter(place["shells"]), []
+            for count in counts:
+                name = label("", "work-tab", ellipsize=Pango.EllipsizeMode.END)
+                self.tab_labels[key].append(name)
+                content.add(name)
+                for _ in range(count):
+                    shell = next(shells)
+                    self.add_pane(content, shell, lambda key=key, shell=shell: self.on_pane(key, shell))
+        if sessions:
+            content = self.card("background", "背景 tmux", None)
+            content.add(label("沒有開在任何視窗裡，點選會開新視窗接上", "path", wrap=True))
+            for name in sessions:
+                self.add_pane(content, name, lambda name=name: self.on_session(name))
+        if not keys and not sessions:
+            self.add(self.empty)
+        self.show_all()
+        for key in self.cards:
+            self.show_fold(key)
+
+    def add_pane(self, content, name, on_click):
+        pane = self.panes[name] = Pane(on_click)
+        content.add(pane)
+
+    def card(self, key, name, on_click):
+        card, head, content = box(spacing=0), box(False, 0), box(spacing=4, border_width=6)
+        card.get_style_context().add_class("card")
+        arrow = Gtk.Button(relief=Gtk.ReliefStyle.NONE, tooltip_text="收合或展開")
+        arrow.add(label("▾", "arrow"))
+        arrow.get_style_context().add_class("fold")
+
+        def fold(*_):
+            self.folded ^= {key}
+            self.show_fold(key)
+        arrow.connect("clicked", fold)
+        title = Gtk.Button(relief=Gtk.ReliefStyle.NONE)
+        title.add(label(name, "heading", ellipsize=Pango.EllipsizeMode.END))
+        if on_click:
+            title.set_tooltip_text("把這個視窗放到右邊")
+        title.connect("clicked", lambda *_: on_click() if on_click else fold())
+        head.pack_start(arrow, False, False, 0)
+        head.pack_start(title, True, True, 0)
+        card.add(head)
+        card.add(content)
+        self.add(card)
+        self.cards[key] = card, arrow, title, content
+        return content
+
+    def show_fold(self, key):
+        _, arrow, _, content = self.cards[key]
+        arrow.get_child().set_text("▸" if key in self.folded else "▾")
+        content.set_visible(key not in self.folded)
+
+    def mark(self, key, shell=None):
+        """Show which window, and which pane of it, is beside the list."""
+        self.shown = key, shell
+        for k, (card, *_) in self.cards.items():
+            style = card.get_style_context()
+            (style.add_class if k == key else style.remove_class)("current")
+        for k, pane in self.panes.items():
+            style = pane.get_style_context()
+            (style.add_class if k == shell and shell is not None else style.remove_class)("selected")
 
 
 class Chooser(Gtk.Dialog):
@@ -924,6 +1025,21 @@ class Dashboard(Gtk.ApplicationWindow):
                 b.get_style_context().add_class(css)
             (self.header.pack_end if end else self.header.pack_start)(b)
             return b
+        modes = box(False, 0)
+        modes.get_style_context().add_class("linked")
+        self.backup_mode = Gtk.RadioButton(label="備份", draw_indicator=False,
+                                           tooltip_text="存檔、編輯與還原")
+        self.work_mode = Gtk.RadioButton(label="工作", draw_indicator=False, group=self.backup_mode,
+                                         tooltip_text="從左邊選一個視窗，在右邊直接操作")
+        why = desktop.unavailable()
+        if why:
+            self.work_mode.set_sensitive(False)
+            modes.set_tooltip_text(why)
+        for b in (self.backup_mode, self.work_mode):
+            modes.add(b)
+        self.header.pack_start(modes)
+        self.work_mode.connect("toggled", lambda *_: self.on_mode())
+        self.places, self.waiting = {}, None
         self.save_button = button("儲存現況", self.on_save)
         self.restore_button = button("還原…", self.on_restore)
         self.snapshot_button = button("快照…", self.on_snapshots)
@@ -974,17 +1090,28 @@ class Dashboard(Gtk.ApplicationWindow):
                 column.connect("drag-motion", self.on_drag_motion)
                 column.connect("drag-leave", self.on_drag_leave)
                 column.get_style_context().add_class("drop-zone")
+        self.work = WorkList(self.on_work, self.on_work, self.on_work_session)
+        self.work_problems = label("", "error", wrap=True, margin=8, no_show_all=True)
+        work = box(spacing=0)
+        work.add(self.work_problems)
+        work.add(self.work)
+        self.modes = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
+        self.modes.add_named(columns, "backup")
+        self.modes.add_named(scrolled(work), "work")
         self.auto_label = label("", "dim", margin=6, ellipsize=Pango.EllipsizeMode.END)
+        self.desktop = None  # while in the work mode
+        self.short_title = label("", "heading", visible=True)
         self.stats, self.shown_stats = box(False, 8), None
         self.stats.get_style_context().add_class("stats")
         outer = box(spacing=0)
         outer.pack_start(self.hold, False, False, 0)
         outer.pack_start(self.info, False, False, 0)
         outer.pack_start(self.stats, False, False, 0)
-        outer.pack_start(columns, True, True, 0)
+        outer.pack_start(self.modes, True, True, 0)
         outer.pack_start(self.auto_label, False, False, 0)
         self.add(outer)
         self.connect("delete-event", self.on_close)
+        self.connect("notify::is-active", self.on_active)
 
         self.load()
         self.show_all()
@@ -1018,8 +1145,11 @@ class Dashboard(Gtk.ApplicationWindow):
         windows = self.state["windows"] if self.state else []
         self.saved_view.update(windows, self.ctx)
         when = str((self.state or {}).get("saved_at", ""))[:19].replace("T", " ")
-        self.header.set_subtitle(("● 有未套用的編輯　" if self.dirty else "")
-                                 + (f"手動儲存於 {when}" if when else "尚無手動存檔"))
+        edited = "● 有未套用的編輯　" if self.dirty else ""
+        self.header.set_subtitle(edited + (f"手動儲存於 {when}" if when else "尚無手動存檔"))
+        # Hardly any room in the work mode; the window itself keeps its title
+        self.short_title.set_text("● 未套用" if self.dirty else "")
+        self.header.set_custom_title(self.short_title if self.desktop else None)
         for b, on in ((self.apply_button, self.dirty), (self.undo_button, self.dirty),
                       (self.restore_button, True), (self.save_button, True),
                       (self.snapshot_button, True)):
@@ -1298,6 +1428,7 @@ class Dashboard(Gtk.ApplicationWindow):
         while not self.stop.is_set():
             try:
                 found = capture.capture()
+                found["background"] = capture.unattached(found["ctx"])
             except Exception as e:
                 found = e
             GLib.idle_add(self.on_live, found)
@@ -1314,8 +1445,14 @@ class Dashboard(Gtk.ApplicationWindow):
             self.live_view.update(found["windows"], self.ctx, found["keys"])
             self.show_extra()
             self.show_stats(len(found["windows"]))
+            self.places = dict(zip(found["keys"], found["places"]))
+            self.work.update(found["windows"], found["keys"], found["places"],
+                             found["background"], self.ctx)
+            self.show_opened()
         self.live_problems.set_text("\n".join(f"⚠ {p}" for p in problems))
         self.live_problems.set_visible(bool(problems))
+        self.work_problems.set_text(self.live_problems.get_text())
+        self.work_problems.set_visible(bool(problems))
         if not self.busy and not self.editing and self.store.digest() != self.digest:
             if self.dirty:
                 self.notify_user("存檔已被其他程式更新。套用編輯時會詢問要保留哪一份。", True)
@@ -1342,7 +1479,7 @@ class Dashboard(Gtk.ApplicationWindow):
             tile.add(label(str(number), "number"))
             tile.add(label(text, "caption"))
             self.stats.add(tile)
-        self.stats.show_all()
+            tile.show_all()
 
     def show_extra(self):
         """Programs that run now but would not come back with a restore."""
@@ -1362,6 +1499,107 @@ class Dashboard(Gtk.ApplicationWindow):
         if lines and self.extra.get_text() != text:
             self.extra.set_text(text)
         self.extra.set_visible(bool(lines))
+
+    # --- work mode
+
+    def on_mode(self):
+        """Change between the two modes; edits of the save are kept."""
+        work = self.work_mode.get_active()
+        if work == bool(self.desktop):
+            return
+        self.saved_view.end_rename()
+        self.info.hide()
+        self.stats.set_visible(not work)
+        for b in (self.save_button, self.restore_button, self.snapshot_button,
+                  self.apply_button, self.undo_button):
+            b.set_visible(not work)
+        self.modes.set_visible_child_name("work" if work else "backup")
+        if work:
+            self.work.mark(None)
+            self.desktop = desktop.Desktop(self)
+            self.desktop.enter()
+        else:
+            self.waiting = None
+            self.desktop.leave()
+            self.desktop = None
+        self.refresh()
+
+    def on_active(self, *_):
+        if self.desktop and self.is_active():
+            self.desktop.accompany()
+
+    def on_work(self, key, shell=None):
+        """Put a running window beside the list, with the tab of this shell."""
+        place = self.places.get(key)
+        if not self.desktop or not place:
+            return
+        xid = self.desktop.find(place)
+        if xid is None:
+            self.notify_user("無法確定是桌面上的哪一個視窗。請執行 ./install.sh --plugin-only 更新外掛，"
+                             "再重新開啟 Terminator。", True)
+            return
+        self.info.hide()
+        self.work.mark(key, shell)
+
+        def done(error):
+            if error:
+                self.notify_user(error, True)
+        self.desktop.bring(xid, done)
+        if shell is None or len(place["shells"]) < 2:
+            return
+
+        def shown(result):
+            if result is None:
+                self.notify_user("視窗已放到右邊，但外掛是舊版，不能切換到選取的 tab。請執行 "
+                                 "./install.sh --plugin-only，再重新開啟 Terminator。", True)
+            elif result is not True:
+                self.notify_user("沒有找到這個窗格；它可能剛關閉，或被放大中的窗格蓋住。", True)
+            return False
+
+        def ask():
+            try:
+                result = capture.show(place["terminator"], shell)
+            except OSError as e:
+                result = e
+            GLib.idle_add(shown, result)
+        threading.Thread(target=ask, daemon=True).start()
+
+    def on_work_session(self, name):
+        """Open a window on a tmux session that is running in the background."""
+        if self.busy or self.waiting:
+            return
+        self.work.mark("background", name)
+        self.notify_user(f"正在開啟 tmux「{name}」…")
+
+        def work():
+            ctx = Context(procs.read_all())
+            term = {"type": "Terminal", "cwd": os.path.expanduser("~"),
+                    "programs": {"tmux": {"session": name}}}
+            if not BY_KEY["tmux"].exists(term["programs"]["tmux"], ctx):
+                raise RuntimeError(f"tmux「{name}」已經結束")
+            state = capture.new_state([{"name": name, "tabs": [{"name": "", "layout": term}]}])
+            return restore.launch(restore.plan(state, ctx))
+
+        def done(result):
+            if isinstance(result, Exception):
+                self.notify_user(f"無法開啟：{result}", True)
+            elif self.desktop:  # its window appears a little later
+                self.waiting = result, GLib.get_monotonic_time() + 15 * 10**6
+        self.background(work, done)
+
+    def show_opened(self):
+        """Bring the window that on_work_session() opened, once it is there."""
+        if not self.waiting:
+            return
+        pid, until = self.waiting
+        key = next((k for k, p in self.places.items() if p["terminator"] == pid), None)
+        if key is not None and self.desktop.find(self.places[key]) is not None:
+            self.waiting = None
+            self.info.hide()
+            self.on_work(key, self.places[key]["shells"][0])
+        elif GLib.get_monotonic_time() > until:
+            self.waiting = None
+            self.notify_user("新視窗沒有出現；請看看它是否開在別處。", True)
 
     # --- messages
 
@@ -1517,6 +1755,9 @@ class Dashboard(Gtk.ApplicationWindow):
         if not self.settle_edits():
             return True
         self.stop.set()
+        if self.desktop:
+            self.desktop.leave(own=False)
+            self.desktop = None
         return False
 
 

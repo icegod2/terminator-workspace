@@ -45,6 +45,29 @@ def tmux(name):
     return {"tmux": {"session": name}}
 
 
+class FakeDesktop:
+    """Writes down what is asked of the desktop."""
+
+    def __init__(self, asked):
+        self.asked = asked
+
+    def find(self, place):
+        return place["xid"]
+
+    def bring(self, xid, done):
+        self.asked.append(("bring", xid))
+        done(None)
+
+    def enter(self):
+        self.asked.append("enter")
+
+    def accompany(self):
+        pass
+
+    def leave(self, own=True):
+        self.asked.append("leave" if own else "close")
+
+
 class Dashboard(unittest.TestCase):
     """Three saved windows; two other ones are running."""
 
@@ -60,16 +83,24 @@ class Dashboard(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.path = os.path.join(folder.name, "state", "current.json")
         self.live, self.partial = copy.deepcopy(self.running), set()
+        self.background, self.asked = [term(**tmux("behind"))], []
         self.ctx = Ctx(sessions=["new", "s1"], live=[
             {"session_id": B, "status": "busy", "name": "B", "cwd": "/tmp", "pid": 1, "tty": None}])
 
         def capture():
             return {"windows": copy.deepcopy(self.live), "keys": list(range(len(self.live))),
+                    "places": [{"terminator": 1, "xid": 100 + i, "position": [0, 0], "size": [1, 1],
+                                "shells": [1000 * (i + 1) + n for n, _ in enumerate(
+                                    ui.S.all_terminals({"windows": [w]}))]}
+                               for i, w in enumerate(self.live)],
                     "partial": set(self.partial), "problems": [], "warnings": [], "ctx": self.ctx}
         for patch in (mock.patch.dict(os.environ, WSDASH_STATE_DIR=os.path.dirname(self.path),
                                       WSDASH_RUNTIME_DIR=folder.name, CLAUDE_CONFIG_DIR=folder.name,
                                       TMUX_TMPDIR=folder.name),
                       mock.patch.object(ui.capture, "capture", capture),
+                      mock.patch.object(ui.capture, "unattached", lambda _ctx: copy.deepcopy(self.background)),
+                      mock.patch.object(ui.desktop, "unavailable", lambda: ""),
+                      mock.patch.object(ui.desktop, "Desktop", lambda window: FakeDesktop(self.asked)),
                       mock.patch.object(ui, "Context", lambda _procs: self.ctx),
                       mock.patch.object(ui, "INTERVAL", 0.15)):
             patch.start()
@@ -415,6 +446,111 @@ class Splitting(Dashboard):
         self.assertIsNone(self.right.menu)
         self.choose(self.left.panes[1], "編輯…")
         self.assertEqual(loop.call(self.dialog(ui.SettingsDialog).combo.get_active), 1)
+
+
+class Working(Dashboard):
+    def setUp(self):
+        super().setUp()
+        self.shows, self.answer = [], True
+
+        def show(terminator, shell):
+            self.shows.append((terminator, shell))
+            return self.answer
+        patch = mock.patch.object(ui.capture, "show", show)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.list = self.window.work
+
+    def enter(self):
+        self.press("工作")
+        self.until(lambda: self.list.get_mapped(), "the list is shown")
+
+    def selected(self):
+        return [k for k, p in self.list.panes.items() if p.get_style_context().has_class("selected")]
+
+    def test_pick_panes_and_windows(self):
+        self.enter()
+        self.assertEqual(self.asked, ["enter"])
+        self.assertFalse(loop.call(self.window.save_button.get_visible))
+        self.click(self.list.panes[1001])
+        self.becomes(["enter", ("bring", 100)], lambda: self.asked)
+        self.becomes([(1, 1001)], lambda: self.shows)
+        self.becomes([1001], self.selected)
+        self.click(self.list.cards[1][2])  # a window by its name: its tab stays
+        self.becomes(("bring", 101), lambda: self.asked[-1])
+        self.becomes([], self.selected)
+        self.assertEqual(len(self.shows), 1)
+        self.assertTrue(loop.call(lambda: self.list.cards[1][0].get_style_context().has_class("current")))
+        self.press("備份")
+        self.becomes("leave", lambda: self.asked[-1])
+        self.becomes(True, self.left.get_mapped)
+        self.assertTrue(loop.call(self.window.save_button.get_visible))
+
+    def test_edits_are_kept(self):
+        self.click(self.tip("從手動存檔刪除這個 tab（不會關閉執行中的 tab）", self.tab(1, 0)))
+        self.becomes(True, lambda: self.window.dirty)
+        self.enter()
+        self.becomes("● 未套用", self.window.header.get_custom_title().get_text)
+        self.assertEqual(loop.call(self.window.get_title), "Workspace Dashboard")
+        time.sleep(0.4)
+        self.press("備份")
+        self.becomes(["t2", "t3"], lambda: self.outline()[1][1])
+        self.press("套用編輯")
+        self.until(lambda: len(self.disk()[1]["tabs"]) == 2, "it is written")
+
+    def test_old_plugin_and_missing_pane(self):
+        self.enter()
+        self.answer = None
+        self.click(self.list.panes[1000])
+        self.until(lambda: "外掛是舊版" in self.window.info_label.get_text(), "it says what to do")
+        self.answer = False
+        self.click(self.list.panes[1001])
+        self.until(lambda: "沒有找到這個窗格" in self.window.info_label.get_text(), "it says so")
+
+    def test_folding_outlasts_changes(self):
+        self.enter()
+        self.click(self.list.cards[0][1])
+        content = lambda: [c[3].get_visible() for c in self.list.cards.values()]
+        self.becomes([False, True, True], content)
+        before = self.list.panes[2000]
+        self.live[1]["auto_name"] = "another title"
+        self.becomes("another title", self.list.cards[1][2].get_child().get_text)
+        self.assertIs(self.list.panes[2000], before)
+        self.background = []
+        self.becomes([False, True], content)
+
+    def test_session_in_the_background(self):
+        self.ctx.data["tmux"]["sessions"]["$9"] = {"name": "behind"}
+        planned = []
+
+        def launch(plan):
+            planned.extend(plan)
+            self.live.append(window(term(**tmux("behind")), name="behind"))
+            self.background = []
+            return 1
+        with mock.patch.object(ui.restore, "launch", launch):
+            # The fake Terminator has one process, so look for the new one only
+            loop.call(lambda: setattr(self.window, "show_opened", lambda: None))
+            self.enter()
+            self.click(self.list.panes["behind"])
+            self.until(lambda: planned, "a window is opened")
+        step = planned[0]["tabs"][0]["terminals"][0]
+        self.assertEqual((step["tmux"], step["attach"], step["run"]), ("behind", True, None))
+        self.until(lambda: 2 in self.list.cards, "the window is listed")
+        loop.call(lambda: delattr(self.window, "show_opened"))
+        self.window.waiting = 1, ui.GLib.get_monotonic_time() + 10 ** 7
+        self.until(lambda: self.window.waiting is None, "the new window is found")
+        self.assertEqual(self.asked[-1][0], "bring")
+
+    def test_session_that_ended(self):
+        self.enter()
+        self.click(self.list.panes["behind"])
+        self.until(lambda: "已經結束" in self.window.info_label.get_text(), "it says so")
+
+    def test_closing_puts_windows_back(self):
+        self.enter()
+        loop.call(self.window.close)
+        self.until(lambda: self.asked[-1] == "close", "windows are put back")
 
 
 class Dragging(Dashboard):

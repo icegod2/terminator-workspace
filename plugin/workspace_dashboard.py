@@ -1,8 +1,9 @@
 """Terminator plugin: tell Workspace Dashboard how the windows are laid out.
 
-Listens on a private Unix socket. Whoever connects gets one JSON document and
-is disconnected; nothing is ever read from the client, so the plugin cannot be
-used to change anything in Terminator.
+Listens on two private Unix sockets. Whoever connects to PID.sock gets one JSON
+document and is disconnected; nothing is read from the client. PID.show takes
+the process id of a shell and opens the tab it is in. That is all: the plugin
+cannot be used to type, run or change anything in Terminator.
 """
 import json
 import os
@@ -39,6 +40,25 @@ def describe_node(widget):
     return None
 
 
+def xid(window):
+    """The number of the X window; there is none on Wayland."""
+    surface = window.get_window()
+    return surface.get_xid() if hasattr(surface, "get_xid") else None
+
+
+def show(data):
+    """Open the tab of the terminal with this shell and focus the terminal."""
+    if not data.isdigit():
+        return False
+    terminator = Terminator()
+    for terminal in terminator.terminals:
+        # One hidden by a zoomed neighbour is in no window
+        if terminal.pid == int(data) and terminal.get_toplevel() in terminator.windows:
+            terminal.ensure_visible_and_focussed()
+            return True
+    return False
+
+
 def describe_window(window):
     tabs, active = [], 0
     for child in window.get_children():
@@ -66,6 +86,7 @@ def describe_window(window):
             "maximised": bool(window.ismaximised), "active_tab": active,
             # While one terminal is zoomed its siblings are not in the tree
             "zoomed": bool(window.is_zoomed()),
+            "xid": xid(window),
             "tabs": [t for t in tabs if t["layout"]]}
 
 
@@ -80,45 +101,59 @@ class WorkspaceDashboard(plugin.Plugin):
 
     def __init__(self):
         plugin.Plugin.__init__(self)
-        self.path = self.sock = self.watch = None
+        self.opened = []  # (path, socket, GLib source)
         folder = runtime_dir()
         os.makedirs(folder, mode=0o700, exist_ok=True)
         os.chmod(folder, 0o700)
-        path = os.path.join(folder, "%d.sock" % os.getpid())
+        self.listen(os.path.join(folder, "%d.sock" % os.getpid()), self.tell)
+        self.listen(os.path.join(folder, "%d.show" % os.getpid()), self.show)
+
+    def listen(self, path, answer):
         if os.path.lexists(path):
             os.unlink(path)
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.bind(path)
-        self.path = path
-        self.sock.listen(8)
-        self.sock.setblocking(False)
-        self.watch = GLib.io_add_watch(self.sock.fileno(), GLib.IO_IN, self.on_client)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.bind(path)
+        sock.listen(8)
+        sock.setblocking(False)
+        watch = GLib.io_add_watch(sock.fileno(), GLib.IO_IN, self.on_client, sock, answer)
+        self.opened.append((path, sock, watch))
 
-    def on_client(self, _fd, _condition):
+    def on_client(self, _fd, _condition, sock, answer):
         try:
-            client, _ = self.sock.accept()
+            client, _ = sock.accept()
         except OSError:
             return True
         try:
             # This runs in Terminator's UI loop: never wait long for a client
             client.settimeout(0.5)
-            try:
-                answer = describe()
-            except Exception as ex:
-                answer = {"protocol": PROTOCOL, "error": "%s: %s" % (type(ex).__name__, ex)}
-            client.sendall(json.dumps(answer).encode("utf-8"))
+            client.sendall(answer(client))
         except OSError as ex:
             err("WorkspaceDashboard: %s" % ex)
         finally:
             client.close()
         return True
 
+    def tell(self, _client):
+        try:
+            answer = describe()
+        except Exception as ex:
+            answer = {"protocol": PROTOCOL, "error": "%s: %s" % (type(ex).__name__, ex)}
+        return json.dumps(answer).encode("utf-8")
+
+    def show(self, client):
+        try:
+            return b"ok" if show(client.recv(32)) else b"no"
+        except OSError:
+            raise
+        except Exception as ex:
+            err("WorkspaceDashboard: %s" % ex)
+            return b"no"
+
     def unload(self):
         # Terminator reloads every plugin whenever it opens a terminal
-        if self.watch:
-            GLib.source_remove(self.watch)
-        if self.sock:
-            self.sock.close()
-        if self.path and os.path.lexists(self.path):
-            os.unlink(self.path)
-        self.watch = self.sock = self.path = None
+        for path, sock, watch in self.opened:
+            GLib.source_remove(watch)
+            sock.close()
+            if os.path.lexists(path):
+                os.unlink(path)
+        self.opened = []

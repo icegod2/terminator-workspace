@@ -59,8 +59,10 @@ class Tmux(Provider):
     def detect(self, term, ctx):
         found = ctx.data["tmux"]
         session = found and found["sessions"].get(found["clients"].get(term["tty"]))
-        if not session:
-            return None
+        return self.record(session, term, ctx) if session else None
+
+    def record(self, session, term, ctx):
+        """What a session holds. `term` becomes the pane that it shows."""
         if not NAME.fullmatch(session["name"]):
             term["warnings"].append(f"無法記錄名稱特殊的 tmux session「{session['name']}」")
             return None
