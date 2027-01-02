@@ -8,6 +8,7 @@ import glob
 import os
 import shutil
 import signal
+import site
 import subprocess
 import sys
 import tempfile
@@ -94,7 +95,9 @@ class RealTerminator(unittest.TestCase):
         self.sockets = os.path.join(folder.name, "sockets")
         env = dict(os.environ, DISPLAY=screen.name, GDK_BACKEND="x11", TWS_X11="1", NO_AT_BRIDGE="1",
                    HOME=folder.name, XDG_CONFIG_HOME=os.path.join(folder.name, "config"),
-                   TWS_RUNTIME_DIR=self.sockets)
+                   TWS_RUNTIME_DIR=self.sockets,
+                   # A Terminator installed below the real home is still to be found
+                   PYTHONUSERBASE=site.getuserbase())
         self.log = open(os.path.join(folder.name, "log"), "w+")
         self.addCleanup(self.log.close)
         # Without D-Bus, or a running Terminator would open the window instead

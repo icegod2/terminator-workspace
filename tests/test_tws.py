@@ -893,6 +893,28 @@ class Capture(TempDirs):
                 c.close()
         threading.Thread(target=loop, daemon=True).start()
 
+    def test_asks_again_if_the_plugin_is_reloaded(self):
+        path = f"{self.dir}/rt/{self.pid}.sock"
+
+        def cut_off(times):
+            """Like the plugin: closes while somebody is waiting to be let in."""
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.bind(path)
+                sock.listen()
+                select.select([sock], [], [], 5)
+            os.unlink(path)
+            if times > 1:
+                cut_off(times - 1)
+            else:
+                self.serve({"protocol": 1, "pid": self.pid, "windows": []})
+        reloads = threading.Thread(target=cut_off, args=(2,))
+        reloads.start()
+        self.addCleanup(reloads.join)
+        while not os.path.exists(path):
+            time.sleep(0.01)
+        time.sleep(0.05)
+        self.assertEqual(capture.ask(path)["windows"], [])
+
     def answer(self, **extra):
         def t(pid):
             return {"type": "Terminal", "pid": pid, "cwd": "/", "profile": "default", "title": ""}

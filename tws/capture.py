@@ -23,6 +23,21 @@ def runtime_dir():  # must agree with plugin/terminator_workspace.py
 
 
 def ask(path, timeout=3.0):
+    """What the plugin tells. Newer versions of Terminator load every plugin
+    again for each terminal they open, which cuts off whoever is waiting."""
+    try:
+        return ask_once(path, timeout)
+    except ConnectionResetError:
+        for _ in range(10):
+            time.sleep(0.1)
+            try:
+                return ask_once(path, timeout)
+            except (ConnectionError, FileNotFoundError):
+                pass  # cut off again, or between closing and opening
+        raise
+
+
+def ask_once(path, timeout):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
         s.connect(path)
