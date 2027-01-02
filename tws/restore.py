@@ -12,6 +12,7 @@ from . import procs as P, session
 from .capture import PROFILE_PREFIX
 from .i18n import tr
 from .providers import BY_KEY
+from .providers.command import LOCAL, shell
 from .store import describe, private_dir, state_dir, tab_label, terminals, window_label, write_private
 
 LAYOUT = "terminator-workspace"
@@ -25,8 +26,10 @@ def config_dir():
 
 def run_line(cwd, line):
     """Shell line that runs a program the way the user would at the prompt."""
-    # Interactive, so that aliases and PATH additions from .bashrc apply
-    return f"cd -- {shlex.quote(cwd)} && bash -ic {shlex.quote(line)}"
+    # In the very shell that stays afterwards. `bash -ic line` would become the
+    # program, which leaves the terminal to a process group that is gone once
+    # it ends, and the next shell then cannot read from it.
+    return f"cd -- {shlex.quote(cwd)} && {shell(LOCAL + line)}"
 
 
 def plan(state, ctx, selected=None):

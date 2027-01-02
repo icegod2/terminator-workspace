@@ -353,7 +353,6 @@ class Config(unittest.TestCase):
             _, files = self.build(state(window(term("/tmp/a'b c", **programs))))
             for text in files.values():
                 self.assertEqual(subprocess.run(["bash", "-n"], input=text, text=True).returncode, 0)
-        self.assertEqual(shlex.split(restore.run_line("/a b", line)), ["cd", "--", "/a b", "&&", "bash", "-ic", line])
 
 
 class Desktop(unittest.TestCase):
@@ -724,7 +723,7 @@ class Commands(TempDirs):
     """Runs the generated scripts on a terminal of their own."""
     command = BY_KEY["command"]
 
-    def play(self, data, typed="exit\n", ssh=None):
+    def play(self, data, typed="exit\n", ssh=None, program="command", fake=None):
         home = os.path.join(self.dir, "home")
         os.makedirs(home + "/bin", exist_ok=True)
         with open(home + "/.bashrc", "w") as f:
@@ -733,7 +732,11 @@ class Commands(TempDirs):
             with open(home + "/bin/ssh", "w") as f:
                 f.write(ssh)
             os.chmod(home + "/bin/ssh", 0o755)
-        (s,) = steps(S.validate(state(window(term(self.dir, command=data)))), Ctx())
+        if fake:
+            with open(home + "/bin/claude", "w") as f:
+                f.write(fake)
+            os.chmod(home + "/bin/claude", 0o755)
+        (s,) = steps(S.validate(state(window(term(self.dir, **{program: data})))), Ctx())
         script = os.path.join(self.dir, "1.sh")
         with open(script, "w") as f:
             f.write(restore.scripts(s, script)[script])
@@ -781,6 +784,17 @@ class Commands(TempDirs):
     def test_interrupt_leads_to_the_prompt(self):
         self.play({"lines": ["echo STARTED; sleep 60", "touch never"]}, [("\nSTARTED", "\3"), "exit\n"])
         self.assertFalse(os.path.exists(self.dir + "/never"))
+
+    def test_prompt_works_after_leaving_claude(self):
+        fake = ("#!/usr/bin/python3\nimport os, sys, termios, tty\n"
+                "old = termios.tcgetattr(0)\ntty.setraw(0)\nprint('RUNNING', *sys.argv[1:], end='\\r\\n', flush=True)\n"
+                "while os.read(0, 1) != b'\\3': pass\n"
+                "termios.tcsetattr(0, termios.TCSADRAIN, old)\n")
+        out = self.play(claude(cwd=self.dir), [("RUNNING", "\3"), "hi; echo in $PWD; exit\n"],
+                        program="claude", fake=fake)
+        self.assertIn(f"--resume {A}", out)
+        self.assertIn(f"\naliased\r\nin {self.dir}\r\n", out)
+        self.assertNotIn("job control", out)
 
     def test_ssh(self):
         # Like sshd: hands the command to the login shell, as one string
