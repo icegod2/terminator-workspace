@@ -17,7 +17,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 from . import __version__, autosave, capture, desktop, i18n, procs, restore  # noqa: E402
 from . import session, settings, store as S, theme, tray  # noqa: E402
 from .i18n import noop, tr  # noqa: E402
-from .providers import BY_KEY, PROVIDERS, Context, validate_programs  # noqa: E402
+from .providers import BY_KEY, CONVERSATIONS, PROVIDERS, Context, validate_programs  # noqa: E402
 
 INTERVAL = 2.0
 HIDDEN_INTERVAL = 5.0  # while only the icon in the top bar is shown
@@ -103,7 +103,7 @@ class Pane(Gtk.Button):
         for w, n, inner in S.inner_panes(term):
             for key, data in inner["programs"].items():
                 add(key, data, f"[{w['index']}.{n}] ")
-        if "claude" not in programs and "command" not in programs and term.get("foreground"):
+        if not any(k in programs for k in CONVERSATIONS + ("command",)) and term.get("foreground"):
             rows.append(("shell", "❯", os.path.basename(term["foreground"][0]), "", ""))
         if not rows:
             rows.append(("shell", "❯", "shell", "", ""))
@@ -112,7 +112,7 @@ class Pane(Gtk.Button):
         if content == self.shown:
             return
         self.shown = content
-        kinds = ("claude", "command", "tmux", "shell")
+        kinds = CONVERSATIONS + ("command", "tmux", "shell")
         style = self.get_style_context()
         for kind in kinds:
             style.remove_class(kind)
@@ -238,7 +238,7 @@ class LayoutView(Gtk.Box):
 
     @staticmethod
     def summarize(summary, window, ctx):
-        """What a folded window holds; busy Claude sessions stay noticeable."""
+        """What a folded window holds; busy conversations stay noticeable."""
         found = [(k, d) for _, _, _, t in S.all_terminals({"windows": [window]})
                  for k, d in S.all_programs(t) if k in BY_KEY]
         counts = [f"{len(window['tabs'])} tab"] + [
@@ -315,13 +315,14 @@ class LayoutView(Gtk.Box):
 
     def tab_pane(self, number, tab):
         """Number of the pane to show for a tab: the selected one if it is in
-        there, else one with Claude, else the first."""
+        there, else one with a conversation, else the first."""
         wanted = self.windows[number]["tabs"][tab]
         found = [(i, x[3]) for i, x in enumerate(S.all_terminals({"windows": self.windows}))
                  if x[1] is wanted]
         if self.selected in [i for i, _ in found]:
             return self.selected
-        return next((i for i, t in found if "claude" in t["programs"]), found[0][0])
+        return next((i for i, t in found if any(k in t["programs"] for k in CONVERSATIONS)),
+                    found[0][0])
 
     def rebuild(self, windows):
         self.end_rename()
@@ -745,7 +746,7 @@ class Editor(Gtk.Box):
                 extra.append(button)
             entry = self.entry(field.label, programs.get(key, {}).get(field.key, ""),
                                setter(field), field.hint, *extra)
-            if key == "claude" and field.key == "session_id":
+            if key in CONVERSATIONS and field.key == "session_id":
                 copy_button = Gtk.Button(label=tr("複製"))
                 copy_button.connect("clicked", lambda _b, e=entry: Gtk.Clipboard.get(
                     Gdk.SELECTION_CLIPBOARD).set_text(e.get_text(), -1))
@@ -1828,12 +1829,13 @@ class Dashboard(Gtk.ApplicationWindow):
         return False
 
     def show_stats(self, windows):
-        claude = (self.ctx.data["claude"] or {}).get("live", [])
+        live = {k: (self.ctx.data[k] or {}).get("live", []) for k in CONVERSATIONS}
+        states = [c["status"] for found in live.values() for c in found]
         stats = (("windows", windows, tr("視窗", windows)),
                  ("tmux", len((self.ctx.data["tmux"] or {}).get("sessions") or {}), "tmux"),
-                 ("claude", len(claude), "Claude"),
-                 ("busy", sum(c["status"] == "busy" for c in claude), tr("忙碌")),
-                 ("idle", sum(c["status"] == "idle" for c in claude), tr("閒置")))
+                 *((k, len(found), BY_KEY[k].label) for k, found in live.items()),
+                 ("busy", states.count("busy"), tr("忙碌")),
+                 ("idle", states.count("idle"), tr("閒置")))
         if stats == self.shown_stats:
             return
         self.shown_stats = stats
@@ -1855,9 +1857,10 @@ class Dashboard(Gtk.ApplicationWindow):
                 if key in BY_KEY:
                     saved.setdefault(key, set()).add(BY_KEY[key].identity(data))
         lines = []
-        for c in (self.ctx.data["claude"] or {}).get("live", []):
-            if c["session_id"] and c["session_id"] not in saved.get("claude", ()):
-                lines.append(tr("Claude: {}　{}", c["name"] or c["session_id"], short(c["cwd"] or "?")))
+        for key in CONVERSATIONS:
+            for c in (self.ctx.data[key] or {}).get("live", []):
+                if c["session_id"] and c["session_id"] not in saved.get(key, ()):
+                    lines.append(f"{BY_KEY[key].label}: {c['name'] or c['session_id']}　{short(c['cwd'] or '?')}")
         for s in ((self.ctx.data["tmux"] or {}).get("sessions") or {}).values():
             if s["name"] not in saved.get("tmux", ()):
                 lines.append(f"tmux: {s['name']}")

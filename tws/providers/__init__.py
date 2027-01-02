@@ -107,8 +107,12 @@ def validate_programs(programs):
 
 from .tmux import Tmux  # noqa: E402
 from .claude import Claude  # noqa: E402
+from .agy import Agy  # noqa: E402
+from .codex import Codex  # noqa: E402
 from .command import Command  # noqa: E402
 
 # Order matters: a provider may rely on entries found by earlier ones.
-PROVIDERS = [Tmux(), Claude(), Command()]
+PROVIDERS = [Tmux(), Claude(), Agy(), Codex(), Command()]
 BY_KEY = {p.key: p for p in PROVIDERS}
+# Those that go on with a conversation; see conversation.py
+CONVERSATIONS = ("claude", "agy", "codex")

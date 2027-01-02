@@ -11,7 +11,7 @@ from configobj import ConfigObj
 from . import procs as P, session
 from .capture import PROFILE_PREFIX
 from .i18n import tr
-from .providers import BY_KEY
+from .providers import BY_KEY, CONVERSATIONS
 from .providers.command import LOCAL, shell
 from .store import describe, private_dir, state_dir, tab_label, terminals, window_label, write_private
 
@@ -41,21 +41,21 @@ def plan(state, ctx, selected=None):
     windows (the tmux windows to rebuild, whose panes have cwd, run, show).
     """
     live_tmux = {s["name"] for s in ((ctx.data["tmux"] or {}).get("sessions") or {}).values()}
-    planned_tmux, planned_claude = {}, set()
+    planned_tmux, planned = {}, set()
 
     def program(programs, notes):
         """(run, show) for the program of one terminal or tmux pane."""
-        for key in ("claude", "command"):
+        for key in CONVERSATIONS + ("command",):
             if key not in programs:
                 continue
             data = programs[key]
             line, note = BY_KEY[key].launch(data, ctx)
-            if line and key == "claude":
-                if data["session_id"] in planned_claude:
-                    line, note = None, tr("同一個 Claude 對話已在前面的窗格開啟，只開啟 shell")
+            if line and key in CONVERSATIONS:
+                if (key, data["session_id"]) in planned:
+                    line, note = None, tr("同一個 {} 對話已在前面的窗格開啟，只開啟 shell", BY_KEY[key].label)
                 elif not os.path.isdir(data["cwd"]):
-                    line, note = None, tr("Claude 對話目錄不存在，只開啟 shell")
-                planned_claude.add(data["session_id"])
+                    line, note = None, tr("{} 對話目錄不存在，只開啟 shell", BY_KEY[key].label)
+                planned.add((key, data["session_id"]))
             if note:
                 notes.append(note)
             if not line:

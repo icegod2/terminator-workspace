@@ -2,14 +2,14 @@
 
 [English](README.md) | 繁體中文
 
-Terminator Workspace 是 [Terminator](https://github.com/gnome-terminator/terminator) 終端機的工作區管理工具，提供視窗快速切換，以及工作區的儲存與還原。支援的範圍包含視窗、分頁（tab）、分割配置、tmux session、Claude Code 對話與自訂啟動指令。
+Terminator Workspace 是 [Terminator](https://github.com/gnome-terminator/terminator) 終端機的工作區管理工具，提供視窗快速切換，以及工作區的儲存與還原。支援的範圍包含視窗、分頁（tab）、分割配置、tmux session、Claude Code、Antigravity CLI（`agy`）與 Codex CLI 對話，以及自訂啟動指令。
 
 ![工作模式](docs/work-zh.png)
 
 ## 功能特色
 
-- **快速切換**：於單一清單中檢視所有執行中的視窗、分頁與窗格，點選後即切換至對應的 Terminator 視窗並取得輸入焦點。清單會標示目前選取的項目，以及 Claude Code 的忙碌或閒置狀態。
-- **工作區儲存與還原**：保存視窗名稱、分頁、分割比例與工作目錄；還原時重建 tmux 的 window 與窗格，並透過 `claude --resume` 接續原有的 Claude Code 對話。
+- **快速切換**：於單一清單中檢視所有執行中的視窗、分頁與窗格，點選後即切換至對應的 Terminator 視窗並取得輸入焦點。清單會標示目前選取的項目，以及 Claude Code、agy 與 Codex 的忙碌或閒置狀態。
+- **工作區儲存與還原**：保存視窗名稱、分頁、分割比例與工作目錄；還原時重建 tmux 的 window 與窗格，並透過 `claude --resume`、`agy --conversation` 與 `codex resume` 接續原有的對話。
 - **存檔編輯**：可直接對存檔重新命名、分割、新增或刪除項目，亦可將執行中的視窗或分頁拖曳至存檔。
 - **自訂啟動指令**：每個窗格可設定多個依序執行的指令，並支援透過 SSH 於遠端主機執行。
 - **自動儲存**：每 5 分鐘於背景檢查工作區，與手動存檔分開保存，作為非預期重新開機時的備援。
@@ -156,7 +156,8 @@ Wayland 不允許程式移動其他程式的視窗，因此主視窗與 Terminat
 「還原管理」用於選擇要還原的存檔與視窗，並可於還原前檢視各視窗將執行的動作。還原僅開啟新視窗，不會關閉現有視窗。
 
 - 若 tmux session 仍存在，將直接連接；否則依存檔重建。
-- 若 Claude Code 對話已於其他位置開啟，或對話檔不存在，則僅開啟 shell。
+- 若 Claude Code、agy 或 Codex 對話已於其他位置開啟，或對話檔不存在，則僅開啟 shell。尚未送出任何訊息的對話沒有可接續的內容，同樣僅開啟 shell。
+- 接續對話時不會帶入原本的啟動參數，例如 `--model`。
 
 #### 快照
 
@@ -197,7 +198,7 @@ Ubuntu 預設支援此功能，其他 GNOME 桌面須安裝 AppIndicator 擴充�
 | 還原方式 | `tws restore [--name 名稱]` | `tws restore --auto` |
 | 歷史版本 | 最近 50 份快照 | 最近 50 份快照，以及最近 10 次重新開機前的版本 |
 
-- **變動的判定**：包含視窗、分頁、分割、名稱、工作目錄、tmux 結構與 Claude Code session 的改變；不包含視窗大小與位置、自動標題、其他執行中的程式與對話內容。
+- **變動的判定**：包含視窗、分頁、分割、名稱、工作目錄、tmux 結構，以及 Claude Code、agy 與 Codex 對話的改變；不包含視窗大小與位置、自動標題、其他執行中的程式與對話內容。
 - **重新開機後**：保留開機前最後一次的自動儲存，並於主視窗上方提示是否還原。
 - **暫停條件**：有視窗無法讀取時，以及還原後 2 分鐘內，不執行自動儲存。最近一次的執行結果顯示於主視窗底部及 `tws list` 的最後一行。
 
@@ -215,14 +216,14 @@ Ubuntu 預設支援此功能，其他 GNOME 桌面須安裝 AppIndicator 擴充�
 ## 安全性與隱私
 
 - 所有資料均儲存於本機。程式本身不進行網路連線，僅使用者設定的 SSH 指令會連線至遠端主機。
-- 存檔包含工作目錄、視窗名稱、Claude Code session ID 與自訂指令，檔案權限限制為僅擁有者可存取。
+- 存檔包含工作目錄、視窗名稱、Claude Code、agy 與 Codex 的對話 ID，以及自訂指令，檔案權限限制為僅擁有者可存取。
 - 自訂指令以純文字儲存，**請勿於其中包含密碼或金鑰**。
 - 程式不會要求或儲存 SSH 密碼。
 - Terminator 外掛僅提供視窗結構與切換窗格的功能，無法用於執行指令。
 
 ## 運作原理
 
-外掛於 Terminator 內讀取視窗結構與各終端機的 PID，並透過僅限擁有者存取的 Unix socket 提供；另一個 socket 僅接受切換窗格的請求。主程式依據 PID 與 tty 比對 tmux 及 Claude Code（`~/.claude/sessions`）的狀態，不解析終端機的畫面內容。
+外掛於 Terminator 內讀取視窗結構與各終端機的 PID，並透過僅限擁有者存取的 Unix socket 提供；另一個 socket 僅接受切換窗格的請求。主程式依據 PID 與 tty 比對 tmux、Claude Code（`~/.claude/sessions`）、agy 與 Codex（行程開啟中的 `~/.gemini/antigravity-cli/presence` 與 `~/.codex/thread-writer-locks` 鎖定檔）的狀態，不解析終端機的畫面內容。
 
 資料儲存於 `~/.local/state/terminator-workspace/`：
 
@@ -239,10 +240,11 @@ Ubuntu 預設支援此功能，其他 GNOME 桌面須安裝 AppIndicator 擴充�
 ## 已知限制
 
 - Terminator 不顯示單一分頁的名稱，因此僅有一個分頁的視窗於還原後不會顯示分頁名稱。
-- 重建 tmux session 時，僅執行 Claude Code 與自訂指令，不還原其他程式與捲動紀錄。自訂指令僅能設定於儲存時顯示的窗格。
+- 重建 tmux session 時，僅執行 Claude Code、agy、Codex 與自訂指令，不還原其他程式與捲動紀錄。自訂指令僅能設定於儲存時顯示的窗格。
 - 未連接至任何視窗的 tmux session 不會納入存檔。
 - 無法偵測 SSH 遠端的狀態，以及使用其他 socket（`tmux -L` 或 `-S`）的 tmux。
-- `~/.claude/sessions` 為 Claude Code 的內部格式，可能因其版本更新而需要調整。
+- Codex 0.180 起預設由共用的背景服務管理所有對話，無法得知各終端機開啟的是哪一個對話。此時僅依工作目錄判斷：該目錄只有一個 Codex，且背景服務中也只有一個該目錄的對話時才會記錄，否則顯示警告且不記錄。背景服務會保留已關閉的對話，因此在同一目錄開啟過多個 Codex 後通常無法判斷。如需準確記錄，可用 `codex --no-daemon` 啟動，或於 `~/.codex/config.toml` 的 `[features]` 加入 `daemon_auto_start = false`；後者於背景服務結束後（例如重新開機）生效，並會停用遠端控制等依賴背景服務的功能。還原時不會帶入 `--no-daemon`，因此建議採用後者。本程式不會變更 Codex 的設定。
+- `~/.claude/sessions`、`~/.gemini/antigravity-cli` 與 `~/.codex` 為各程式的內部格式，可能因其版本更新而需要調整。agy 與 Codex 的支援分別以 1.6.7 與 0.180.0 版確認。
 - 不儲存 shell 歷史紀錄。分割比例目前僅供檢視，新增的分割固定為各佔一半。
 
 ## 開發

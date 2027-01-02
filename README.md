@@ -2,14 +2,14 @@
 
 English | [繁體中文](README.zh-TW.md)
 
-Terminator Workspace is a workspace manager for the [Terminator](https://github.com/gnome-terminator/terminator) terminal emulator. It provides fast switching between windows, and saves and restores complete workspaces, including windows, tabs, split layouts, tmux sessions, Claude Code conversations and custom startup commands.
+Terminator Workspace is a workspace manager for the [Terminator](https://github.com/gnome-terminator/terminator) terminal emulator. It provides fast switching between windows, and saves and restores complete workspaces, including windows, tabs, split layouts, tmux sessions, Claude Code, Antigravity CLI (`agy`) and Codex CLI conversations, and custom startup commands.
 
 ![Work mode](docs/work-en.png)
 
 ## Features
 
-- **Fast switching**: View all running windows, tabs and panes in a single list. Selecting an entry brings up the corresponding Terminator window and gives it the input focus. The list highlights the current selection and indicates whether Claude Code is busy or idle.
-- **Workspace save and restore**: Preserves window names, tabs, split ratios and working directories. Restoring rebuilds tmux windows and panes, and resumes Claude Code conversations with `claude --resume`.
+- **Fast switching**: View all running windows, tabs and panes in a single list. Selecting an entry brings up the corresponding Terminator window and gives it the input focus. The list highlights the current selection and indicates whether Claude Code, agy and Codex are busy or idle.
+- **Workspace save and restore**: Preserves window names, tabs, split ratios and working directories. Restoring rebuilds tmux windows and panes, and resumes conversations with `claude --resume`, `agy --conversation` and `codex resume`.
 - **Save editing**: Rename, split, add or delete items directly in a save, or drag running windows and tabs into it.
 - **Custom startup commands**: Each pane supports multiple commands that run in sequence, optionally on a remote host over SSH.
 - **Autosave**: Checks the workspace in the background every 5 minutes. Autosaves are stored separately from manual saves and serve as a fallback after an unexpected reboot.
@@ -156,7 +156,8 @@ Except in the settings dialog, changes are written only after selecting “Apply
 “Restore…” selects the save and the windows to restore, and shows the actions planned for each window beforehand. Restoring only opens new windows; existing windows are never closed.
 
 - An existing tmux session is attached; otherwise, it is rebuilt from the save.
-- If a Claude Code conversation is already open elsewhere, or its file no longer exists, only a shell is opened.
+- If a Claude Code, agy or Codex conversation is already open elsewhere, or its file no longer exists, only a shell is opened. The same applies if no message has been sent yet, as there is nothing to resume.
+- Conversations are resumed without the options they were started with, such as `--model`.
 
 #### Snapshots
 
@@ -197,7 +198,7 @@ Manual saves and autosaves are stored in separate files and do not affect each o
 | Restore | `tws restore [--name NAME]` | `tws restore --auto` |
 | History | Last 50 snapshots | Last 50 snapshots, plus the versions preceding the last 10 reboots |
 
-- **Change detection**: Covers windows, tabs, splits, names, working directories, tmux structure and Claude Code sessions. Window size and position, automatic titles, other running programs and conversation content are ignored.
+- **Change detection**: Covers windows, tabs, splits, names, working directories, tmux structure, and Claude Code, agy and Codex conversations. Window size and position, automatic titles, other running programs and conversation content are ignored.
 - **After a reboot**: The last autosave preceding the reboot is retained, and the main window offers to restore it.
 - **Suspension**: Autosave is suspended while any window cannot be read and for 2 minutes after a restore. The latest result is shown at the bottom of the main window and in the last line of `tws list`.
 
@@ -215,14 +216,14 @@ Manual saves and autosaves are stored in separate files and do not affect each o
 ## Security and privacy
 
 - All data is stored locally. The program itself makes no network connections; only SSH commands configured by the user connect to remote hosts.
-- Saves contain working directories, window names, Claude Code session IDs and custom commands. File permissions restrict access to the owner.
+- Saves contain working directories, window names, Claude Code, agy and Codex conversation IDs, and custom commands. File permissions restrict access to the owner.
 - Custom commands are stored in plain text. **Do not include passwords or keys in them.**
 - The program neither requests nor stores SSH passwords.
 - The Terminator plugin only exposes the window structure and switches between panes. It cannot be used to execute commands.
 
 ## How it works
 
-The plugin reads the window structure and the PID of each terminal within Terminator, and provides them through a Unix socket accessible only to the owner. A second socket accepts only requests to switch to a pane. The main program matches PIDs and ttys against the state of tmux and Claude Code (`~/.claude/sessions`); it does not parse terminal output.
+The plugin reads the window structure and the PID of each terminal within Terminator, and provides them through a Unix socket accessible only to the owner. A second socket accepts only requests to switch to a pane. The main program matches PIDs and ttys against the state of tmux, Claude Code (`~/.claude/sessions`), agy and Codex (the lock files in `~/.gemini/antigravity-cli/presence` and `~/.codex/thread-writer-locks` that a process holds open); it does not parse terminal output.
 
 Data is stored in `~/.local/state/terminator-workspace/`:
 
@@ -239,10 +240,11 @@ Data is stored in `~/.local/state/terminator-workspace/`:
 ## Known limitations
 
 - Terminator does not display the name of a single tab. Windows with only one tab therefore show no tab name after a restore.
-- When a tmux session is rebuilt, only Claude Code and custom commands are started. Other programs and the scrollback are not restored. Custom commands can be assigned only to the pane that was visible when saving.
+- When a tmux session is rebuilt, only Claude Code, agy, Codex and custom commands are started. Other programs and the scrollback are not restored. Custom commands can be assigned only to the pane that was visible when saving.
 - tmux sessions not attached to any window are not included in saves.
 - The state of remote SSH hosts, and tmux servers on other sockets (`tmux -L` or `-S`), cannot be detected.
-- `~/.claude/sessions` is an internal format of Claude Code and may require adjustments after Claude Code updates.
+- Since version 0.180, Codex by default manages all conversations in a shared background server, which does not reveal which terminal has which conversation open. Only the working directory can then tell: a conversation is recorded if there is a single Codex in that directory and the server holds a single conversation for it; otherwise a warning is shown and nothing is recorded. As the server keeps closed conversations, this usually fails once several have been opened in the same directory. For reliable results, start `codex --no-daemon`, or add `daemon_auto_start = false` to `[features]` in `~/.codex/config.toml`. The latter takes effect once the server has ended, for example after a reboot, and disables features that depend on it, such as remote control. As restoring does not pass on `--no-daemon`, the latter is recommended. This program never changes the settings of Codex.
+- `~/.claude/sessions`, `~/.gemini/antigravity-cli` and `~/.codex` are internal formats of these programs and may require adjustments after updates. Support for agy and Codex was verified with versions 1.6.7 and 0.180.0.
 - Shell history is not saved. Split ratios are currently view-only, and new splits are always divided equally.
 
 ## Development

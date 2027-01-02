@@ -6,7 +6,9 @@ import pty
 import re
 import select
 import shlex
+import shutil
 import socket
+import sqlite3
 import string
 import subprocess
 import sys
@@ -22,7 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from tws import autosave, capture, i18n, procs, restore, session, settings, store as S, theme  # noqa: E402
 from tws.english import ENGLISH  # noqa: E402
-from tws.providers import BY_KEY  # noqa: E402
+from tws.providers import BY_KEY, agy, codex  # noqa: E402
 
 settings.DEFAULTS["language"] = settings.values["language"] = "zh"  # whatever the system uses
 
@@ -53,7 +55,7 @@ def state(*windows):
 
 
 class Ctx:
-    def __init__(self, procs=None, sessions=(), live=(), transcripts=(A, B), errors=()):
+    def __init__(self, procs=None, sessions=(), live=(), transcripts=(A, B), errors=(), agy=(), codex=()):
         self.procs, self.errors = procs or {}, dict.fromkeys(errors, "x")
         self.data = {
             "tmux": {"sessions": {f"${i}": {"name": n, "panes": []} for i, n in enumerate(sessions)},
@@ -61,6 +63,9 @@ class Ctx:
             "claude": {"live": list(live),
                        "transcripts": {t: {"session_id": t, "title": "", "cwd": "/tmp", "mtime": 0}
                                        for t in transcripts}},
+            **{key: {"live": list(live),
+                     "transcripts": {t: {"session_id": t, "title": "", "cwd": "/tmp", "mtime": 0}
+                                     for t in transcripts}} for key, live in (("agy", agy), ("codex", codex))},
             "command": None}
 
 
@@ -73,11 +78,15 @@ class TempDirs(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.dir = d.name
-        for name in ("state", "rt", "claude/sessions", "claude/projects/p"):
+        for name in ("state", "rt", "claude/sessions", "claude/projects/p", "agy/conversations", "agy/presence"):
             os.makedirs(os.path.join(self.dir, name))
         p = mock.patch.dict(os.environ, TWS_STATE_DIR=self.dir + "/state",
                             TWS_RUNTIME_DIR=self.dir + "/rt", TMUX_TMPDIR=self.dir,
-                            CLAUDE_CONFIG_DIR=self.dir + "/claude")
+                            CLAUDE_CONFIG_DIR=self.dir + "/claude",
+                            CODEX_HOME=self.dir + "/codex")
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(agy, "data_dir", lambda: self.dir + "/agy")
         p.start()
         self.addCleanup(p.stop)
 
@@ -225,11 +234,20 @@ class CarryOver(unittest.TestCase):
         self.assertTrue(any("make" in r for r in remarks))
         self.assertTrue(all(not t["programs"] for *_, t in S.all_terminals(new)))
 
-    def test_running_claude_wins_over_command(self):
-        old = state(window(term(command={"line": "make"})))
-        new = state(window(term(claude=claude())))
-        self.assertTrue(S.carry_over(old, new))
-        self.assertNotIn("command", new["windows"][0]["tabs"][0]["layout"]["programs"])
+    def test_running_conversation_wins_over_command(self):
+        for key in ("claude", "agy", "codex"):
+            old = state(window(term(command={"line": "make"})))
+            new = state(window(term(**{key: claude()})))
+            self.assertTrue(S.carry_over(old, new))
+            self.assertNotIn("command", new["windows"][0]["tabs"][0]["layout"]["programs"])
+
+    def test_agy_is_recognised_elsewhere(self):
+        old = state(window(term("/a", agy=claude()), name="mine"))
+        new = state(window(term("/b", agy=claude())))
+        S.carry_over(old, new)
+        self.assertEqual(new["windows"][0]["name"], "mine")
+        self.assertEqual(S.counterpart(old, new["windows"][0]), 0)
+        self.assertTrue(any(A in line for line in S.outline(old)))
 
 
 class Plan(unittest.TestCase):
@@ -243,6 +261,29 @@ class Plan(unittest.TestCase):
         self.assertIsNone(s["run"])
         a, b = steps(state(window(split(term(claude=claude()), term(claude=claude())))), Ctx())
         self.assertTrue(a["run"] and not b["run"] and b["notes"])
+
+    def test_agy_and_codex(self):
+        for key, command in (("agy", f"agy --conversation={A}"), ("codex", f"codex resume {A}")):
+            with self.subTest(key):
+                self.check(key, command)
+
+    def check(self, key, command):
+        def run(data, ctx=None):
+            (s,) = steps(state(window(term(**{key: data}))), ctx or Ctx())
+            return s["run"], s["notes"]
+        self.assertIn(command, run(claude())[0])
+        live = [{"session_id": A, "name": "", "status": ""}]
+        for data, ctx, word in ((claude(), Ctx(**{key: live}), "別處"), (claude(C), None, "對話檔"),
+                                (claude(cwd="/nowhere"), None, "目錄")):
+            line, (note,) = run(data, ctx)
+            self.assertIsNone(line)
+            self.assertIn(BY_KEY[key].label, note)
+            self.assertIn(word, note)
+        a, b = steps(state(window(split(term(**{key: claude()}), term(**{key: claude()})))), Ctx())
+        self.assertTrue(a["run"] and not b["run"] and b["notes"])
+        # The same id of another program is something else
+        a, b = steps(state(window(split(term(**{key: claude()}), term(claude=claude())))), Ctx())
+        self.assertTrue(a["run"] and b["run"])
 
     def test_claude_without_transcript(self):
         (s,) = steps(state(window(term(claude=claude()))), Ctx(transcripts=()))
@@ -349,6 +390,7 @@ class Config(unittest.TestCase):
     def test_scripts_are_valid_shell(self):
         line = """echo "it's $HOME" 'x' # 中文"""
         for programs in ({}, {"command": {"line": line}}, {"claude": claude(cwd="/tmp")},
+                         {"agy": claude(cwd="/tmp")}, {"codex": claude(cwd="/tmp")},
                          {"tmux": {"session": "a b#'"}, "command": {"line": line}}):
             _, files = self.build(state(window(term("/tmp/a'b c", **programs))))
             for text in files.values():
@@ -733,9 +775,9 @@ class Commands(TempDirs):
                 f.write(ssh)
             os.chmod(home + "/bin/ssh", 0o755)
         if fake:
-            with open(home + "/bin/claude", "w") as f:
+            with open(f"{home}/bin/{program}", "w") as f:
                 f.write(fake)
-            os.chmod(home + "/bin/claude", 0o755)
+            os.chmod(f"{home}/bin/{program}", 0o755)
         (s,) = steps(S.validate(state(window(term(self.dir, **{program: data})))), Ctx())
         script = os.path.join(self.dir, "1.sh")
         with open(script, "w") as f:
@@ -785,16 +827,18 @@ class Commands(TempDirs):
         self.play({"lines": ["echo STARTED; sleep 60", "touch never"]}, [("\nSTARTED", "\3"), "exit\n"])
         self.assertFalse(os.path.exists(self.dir + "/never"))
 
-    def test_prompt_works_after_leaving_claude(self):
+    def test_prompt_works_after_leaving_a_conversation(self):
         fake = ("#!/usr/bin/python3\nimport os, sys, termios, tty\n"
                 "old = termios.tcgetattr(0)\ntty.setraw(0)\nprint('RUNNING', *sys.argv[1:], end='\\r\\n', flush=True)\n"
                 "while os.read(0, 1) != b'\\3': pass\n"
                 "termios.tcsetattr(0, termios.TCSADRAIN, old)\n")
-        out = self.play(claude(cwd=self.dir), [("RUNNING", "\3"), "hi; echo in $PWD; exit\n"],
-                        program="claude", fake=fake)
-        self.assertIn(f"--resume {A}", out)
-        self.assertIn(f"\naliased\r\nin {self.dir}\r\n", out)
-        self.assertNotIn("job control", out)
+        for program, option in (("claude", f"--resume {A}"), ("agy", f"--conversation={A}"),
+                                ("codex", f"resume {A}")):
+            out = self.play(claude(cwd=self.dir), [("RUNNING", "\3"), "hi; echo in $PWD; exit\n"],
+                            program=program, fake=fake)
+            self.assertIn(option, out)
+            self.assertIn(f"\naliased\r\nin {self.dir}\r\n", out)
+            self.assertNotIn("job control", out)
 
     def test_ssh(self):
         # Like sshd: hands the command to the login shell, as one string
@@ -844,6 +888,209 @@ class Commands(TempDirs):
         new = state(window(term()))
         self.assertEqual(S.carry_over(state(window(term(command=data))), new), [])
         self.assertEqual(new["windows"][0]["tabs"][0]["layout"]["programs"], {"command": data})
+
+
+class AgyFiles(TempDirs):
+    """Real open files of this very process, in a data directory of their own."""
+
+    def setUp(self):
+        super().setUp()
+        self.procs = {os.getpid(): {"pid": os.getpid(), "comm": "agy", "tty": "/dev/pts/1"}}
+
+    def talk(self, sid, kind=".db"):
+        open(f"{self.dir}/agy/conversations/{sid}{kind}", "w").close()
+
+    def lock(self, sid):
+        f = open(f"{self.dir}/agy/presence/{sid}.lock", "w")
+        self.addCleanup(f.close)
+        return f
+
+    def database(self, *rows):
+        db = sqlite3.connect(self.dir + "/agy/conversation_summaries.db")
+        db.execute("CREATE TABLE conversation_summaries "
+                   "(conversation_id, title, preview, workspace_uris, status)")
+        db.executemany("INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)", rows)
+        db.commit()
+        db.close()
+
+    def look(self):
+        ctx = capture.Context(self.procs)
+        self.assertEqual(ctx.errors, {})
+        term = {"tty": "/dev/pts/1", "warnings": [], "programs": {}}
+        return ctx, BY_KEY["agy"].detect(term, ctx), term["warnings"]
+
+    def test_only_an_open_lock_counts(self):
+        self.lock(A).close()  # left behind
+        self.assertEqual(self.look()[1:], (None, []))
+        one = self.lock(B)
+        self.assertEqual(self.look()[1:], (claude(B, os.getcwd()), []))
+        self.lock(C)
+        _, found, warnings = self.look()
+        self.assertTrue(found is None and len(warnings) == 1)
+        one.close()
+        self.assertEqual(self.look()[1]["session_id"], C)
+        self.procs[os.getpid()]["comm"] = "python3"
+        self.assertIsNone(self.look()[1])
+
+    def test_a_server_is_no_terminal(self):
+        self.procs[os.getpid()]["tty"] = None
+        self.assertEqual(self.look()[0].data["agy"]["live"], [])
+        self.lock(A)  # open all the same: must not be opened twice
+        self.talk(A)
+        ctx, found, _ = self.look()
+        self.assertIsNone(found)
+        self.assertIsNone(BY_KEY["agy"].launch(claude(A), ctx)[0])
+
+    def test_titles_places_and_status(self):
+        self.database((A, "", "two\nlines", '["file:///a%20b"]', "CASCADE_RUN_STATUS_IDLE"),
+                      (B, "title", "preview", "", "CASCADE_RUN_STATUS_RUNNING"),
+                      (C, "", "", "broken", "CASCADE_RUN_STATUS_NEW"))
+        self.talk(A, ".pb")
+        self.talk(B)
+        self.talk("no-id")
+        self.lock(B)
+        ctx, _, _ = self.look()
+        known, provider = ctx.data["agy"]["transcripts"], BY_KEY["agy"]
+        self.assertEqual({k: (v["title"], v["cwd"]) for k, v in known.items()},
+                         {A: ("two lines", "/a b"), B: ("title", "")})
+        self.assertEqual([c[0] for c in provider.fields[0].choices(ctx)], [claude(A, "/a b")])
+        self.assertEqual([provider.status(claude(x), ctx).level for x in (A, B, C)], ["off", "busy", "bad"])
+        self.lock(C)
+        self.assertEqual(provider.status(claude(C), self.look()[0]).text, "執行中")
+
+    def test_works_without_the_database(self):
+        self.talk(A)
+        self.lock(B)
+        for text in (None, "this is no database"):
+            if text:
+                with open(self.dir + "/agy/conversation_summaries.db", "w") as f:
+                    f.write(text)
+            ctx, found, _ = self.look()
+            self.assertEqual(found["session_id"], B)
+            self.assertEqual(BY_KEY["agy"].launch(claude(A), ctx), (f"agy --conversation={A}", None))
+        shutil.rmtree(self.dir + "/agy")
+        self.assertEqual(self.look()[0].data["agy"]["transcripts"], {})
+
+
+class CodexFiles(TempDirs):
+    """Made-up processes and what they have open; the files are real."""
+    OLD, NEW, NEXT = ("01a2d62c-%04x-7000-8000-000000000000" % n for n in (1, 2, 3))
+
+    def setUp(self):
+        super().setUp()
+        self.procs, self.open, self.cwd, self.args = {}, {}, {}, {}
+        # Started right before NEW was made
+        self.now = codex.created(self.NEW)
+        for patch in (mock.patch.object(codex, "open_files", lambda pid: self.open[pid]),
+                      mock.patch.object(codex, "started", lambda p: p["start"]),
+                      mock.patch.object(procs, "cwd", lambda pid: self.cwd[pid]),
+                      mock.patch.object(procs, "cmdline", lambda pid: self.args[pid])):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_codex(self, pid, *sids, cwd="/w", tty=True, args=()):
+        self.procs[pid] = {"pid": pid, "comm": "codex", "start": self.now,
+                           "tty": f"/dev/pts/{pid}" if tty else None}
+        self.open[pid] = [f"{self.dir}/codex/thread-writer-locks/{x}.lock" for x in sids]
+        self.cwd[pid], self.args[pid] = cwd, ["codex", *args]
+
+    def serve(self, *sids):
+        self.run_codex(1, *sids, cwd="/", tty=False, args=("app-server", "--listen", "unix://"))
+
+    def talk(self, *sids):
+        folder = self.dir + "/codex/sessions/2027/01/02"
+        os.makedirs(folder, exist_ok=True)
+        for sid in sids:
+            open(f"{folder}/rollout-2027-01-02T19-09-48-{sid}.jsonl", "w").close()
+
+    def database(self, threads, turns=(), number=5):
+        os.makedirs(self.dir + "/codex", exist_ok=True)
+        for name, table, rows in (
+                (f"state_{number}", "threads (id, title, name, cwd, source)", threads),
+                ("thread_history_1", "thread_turns (thread_id, status, started_at, rollout_ordinal)", turns)):
+            db = sqlite3.connect(f"{self.dir}/codex/{name}.sqlite")
+            db.execute(f"CREATE TABLE IF NOT EXISTS {table}")
+            for row in rows:
+                db.execute(f"INSERT INTO {table} VALUES ({', '.join('?' * len(row))})", row)
+            db.commit()
+            db.close()
+
+    def look(self, pid):
+        """(session id or None, number of warnings) for the terminal of a process"""
+        ctx = capture.Context(self.procs)
+        self.assertEqual(ctx.errors, {})
+        term = {"tty": f"/dev/pts/{pid}", "warnings": [], "programs": {}}
+        found = BY_KEY["codex"].detect(term, ctx)
+        self.ctx = ctx
+        return found and found["session_id"], len(term["warnings"])
+
+    def test_on_its_own(self):
+        self.talk(self.OLD, self.NEW, C)
+        self.database([(self.OLD, "x", None, "/w", "cli"), (self.NEW, "x", None, "/w", "cli"),
+                       (C, "x", None, "/w", '{"subagent":{}}')])
+        self.run_codex(2, self.OLD, C)  # with a helper of its own
+        self.run_codex(3, self.NEW)     # in the same directory
+        self.run_codex(4, self.NEXT)    # nothing said
+        self.assertEqual([self.look(n) for n in (2, 3, 4)], [(self.OLD, 0), (self.NEW, 0), (None, 0)])
+        self.assertNotIn(C, self.ctx.data["codex"]["transcripts"])
+        self.assertIsNone(BY_KEY["codex"].launch(claude(self.OLD), self.ctx)[0])
+
+    def test_behind_a_server(self):
+        self.talk(self.OLD, self.NEW)
+        self.database([(self.OLD, "x", None, "/w", "cli"), (self.NEW, "x", None, "/v", "cli")])
+        self.serve(self.OLD, self.NEW)
+        self.run_codex(2)
+        self.run_codex(3, cwd="/v")
+        self.assertEqual([self.look(n) for n in (2, 3)], [(self.OLD, 0), (self.NEW, 0)])
+        self.run_codex(4, cwd="/elsewhere")
+        self.assertEqual(self.look(4), (None, 0))
+        self.run_codex(5)  # a second one in the same directory
+        self.assertEqual([self.look(n) for n in (2, 5)], [(None, 1), (None, 1)])
+
+    def test_server_keeps_those_of_closed_terminals(self):
+        self.talk(self.OLD, self.NEW)
+        self.database([(self.OLD, "x", None, "/w", "cli"), (self.NEW, "x", None, "/w", "cli")])
+        self.serve(self.OLD)
+        self.look(1)  # only the server holds it: can be opened again
+        self.assertEqual(BY_KEY["codex"].launch(claude(self.OLD), self.ctx), (f"codex resume {self.OLD}", None))
+        self.run_codex(2)
+        self.serve(self.OLD, self.NEW)
+        self.assertEqual(self.look(2), (None, 1))
+        self.serve(self.OLD, self.NEXT)  # may show the one in which nothing was said
+        self.assertEqual(self.look(2), (None, 1))
+        self.now += 60  # but not if that is older than the terminal
+        self.run_codex(2)
+        self.assertEqual(self.look(2), (self.OLD, 0))
+
+    def test_titles_and_status(self):
+        at = int(self.now)
+        self.talk(self.OLD, self.NEW, self.NEXT)
+        self.database([(self.OLD, "old", None, "/w", "cli")], number=4)  # an earlier version's
+        self.database([(self.OLD, "first\nmessage " + "x" * 90, None, "/w", "cli"),
+                       (self.NEW, "first message", "name", "/w", "cli"), (self.NEXT, "", "", "/w", "cli")],
+                      [(self.OLD, "completed", at, 1), (self.OLD, "inProgress", at + 5, 2),
+                       (self.NEW, "inProgress", at - 500, 1)], number=10)
+        for pid, sid in ((2, self.OLD), (3, self.NEW), (4, self.NEXT)):
+            self.run_codex(pid, sid)
+        self.look(2)
+        provider = BY_KEY["codex"]
+        title = lambda sid: provider.title(claude(sid), self.ctx)
+        self.assertTrue(title(self.OLD).startswith("first message xxx") and len(title(self.OLD)) == 80)
+        self.assertEqual(title(self.NEW), "name")
+        # The second was cut off before this process started
+        self.assertEqual([provider.status(claude(x), self.ctx).text for x in (self.OLD, self.NEW, self.NEXT)],
+                         ["忙碌", "閒置", "執行中"])
+
+    def test_works_without_databases(self):
+        self.talk(self.OLD)
+        self.run_codex(2, self.OLD)
+        self.assertEqual(self.look(2), (self.OLD, 0))
+        for name in ("state_5", "thread_history_1"):
+            with open(f"{self.dir}/codex/{name}.sqlite", "w") as f:
+                f.write("this is no database")
+        self.assertEqual(self.look(2), (self.OLD, 0))
+        shutil.rmtree(self.dir + "/codex")
+        self.assertEqual(self.look(2), (None, 0))
 
 
 class Capture(TempDirs):
@@ -972,6 +1219,21 @@ class Capture(TempDirs):
         self.assertEqual(tmux["windows"][1]["panes"],
                          [{"active": True, "cwd": "/cwd41", "programs": {"claude": claude(C, "/c")}}])
         self.assertEqual((one["cwd"], two["cwd"]), ("/cwd11", "/cwd31"))
+
+    def test_agy_in_a_terminal_and_in_tmux(self):
+        for pid in (11, 41):
+            self.procs[pid]["comm"] = "agy"
+            os.unlink(f"{self.dir}/claude/sessions/{pid}.json")
+        self.serve(self.answer())
+        with mock.patch.object(agy, "opened", lambda pid: {11: [A], 41: [C]}[pid]):
+            found = capture.capture()
+        self.assertEqual((found["problems"], found["warnings"]), ([], []))
+        one, two = [t for *_, t in S.all_terminals(found)]
+        self.assertEqual(one["programs"], {"agy": claude(A, "/cwd11")})
+        self.assertEqual(two["programs"]["claude"], claude(B, "/c"))
+        self.assertEqual(two["programs"]["tmux"]["windows"][1]["panes"][0]["programs"],
+                         {"agy": claude(C, "/cwd41")})
+        S.validate(capture.new_state(found["windows"]))
 
     def test_reused_pid_is_not_claude(self):
         self.procs[11]["start"] = "999"

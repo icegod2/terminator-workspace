@@ -74,6 +74,7 @@ scrollbar slider:hover { background-color: @dim; }
 .tile { padding: 2px 10px; border: 1px solid @line; }
 .tile .number { font-weight: bold; color: @main; }
 .tile.zero .number, .tile.zero .caption { color: @dim; }
+.tile.agy .number { color: @info; } .tile.codex .number { color: @text; }
 .tile.claude .number, .tile.busy .number { color: @accent; }
 .caption { color: @dim; }
 
@@ -112,18 +113,22 @@ notebook > header tab:checked { color: @main; border-bottom-color: @accent; }
 
 .pane { background-color: @raised; padding: 6px 12px; border: 1px solid @line; }
 .pane.claude { border-left: 3px solid @accent; }
+.pane.agy { border-left: 3px solid @info; }
+.pane.codex { border-left: 3px solid @text; }
 .pane.tmux { border-left: 3px solid @main; }
 .pane.command { border-left: 3px solid @info; }
 .pane.shell { border-left: 3px solid @dim; }
 .pane:hover { background-color: alpha(@main, .09); }
 .pane.fixed:hover { background-color: @raised; border-color: @line; }
 .pane.fixed.claude:hover { border-left-color: @accent; }
+.pane.fixed.agy:hover { border-left-color: @info; }
+.pane.fixed.codex:hover { border-left-color: @text; }
 .pane.fixed.tmux:hover { border-left-color: @main; }
 .pane.fixed.command:hover { border-left-color: @info; }
 .pane.fixed.shell:hover { border-left-color: @dim; }
 .pane.selected { border-color: @accent; background-color: alpha(@accent, .14); }
 .icon.claude { color: @accent; } .icon.tmux { color: @main; }
-.icon.command { color: @info; } .icon.shell { color: @dim; }
+.icon.agy { color: @info; } .icon.codex { color: @text; } .icon.command { color: @info; } .icon.shell { color: @dim; }
 .path { color: @dim; font-size: 12px; }
 
 .theme { padding: 6px 10px; }

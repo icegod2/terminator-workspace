@@ -59,7 +59,10 @@ ENGLISH = {
     "{}：{}": "{}: {}",
     "對話目錄": "Conversation directory",
     "claude --resume 必須在原本的目錄執行": "claude --resume has to run in the original directory",
-    "同一個終端機有多個 Claude session，未記錄": "Several Claude sessions in one terminal; not recorded",
+    "接回對話時使用的工作目錄": "The working directory in which the conversation goes on",
+    "無法確定開著哪個 Codex 對話，未記錄；原因與解法請見 README":
+        "Cannot tell which Codex conversation is open; not recorded. See the README for why and what to do",
+    "同一個終端機有多個 {} 對話，未記錄": "Several {} conversations in one terminal; not recorded",
     "無法查詢": "Unknown",
     "忙碌": "Busy",
     "閒置": "Idle",
@@ -69,9 +72,9 @@ ENGLISH = {
     "執行中": "Running",
     "session id 格式不正確": "The session id has a wrong format",
     "對話目錄必須是絕對路徑": "The conversation directory must be an absolute path",
-    "無法確認 Claude 狀態，只開啟 shell": "Cannot tell what Claude is doing; opens only a shell",
-    "這個 Claude 對話已在別處開啟，只開啟 shell": "This Claude conversation is open elsewhere; opens only a shell",
-    "Claude 對話檔不存在，只開啟 shell": "The Claude conversation is missing; opens only a shell",
+    "無法確認 {} 狀態，只開啟 shell": "Cannot tell what {} is doing; opens only a shell",
+    "這個 {} 對話已在別處開啟，只開啟 shell": "This {} conversation is open elsewhere; opens only a shell",
+    "{} 對話檔不存在，只開啟 shell": "The {} conversation is missing; opens only a shell",
     "✗ 第 {} 個指令失敗，後面的沒有執行：": "✗ Command {} failed; these did not run:",
     "✗ 第 {} 個指令失敗": "✗ Command {} failed",
     "tws: 遠端沒有 bash 或 base64，指令沒有執行":
@@ -104,9 +107,9 @@ ENGLISH = {
         "The name must not contain “:” or “.”, nor start with “- = $ @ %” or a space",
 
     # Restore
-    "同一個 Claude 對話已在前面的窗格開啟，只開啟 shell":
-        "An earlier pane opens the same Claude conversation; opens only a shell",
-    "Claude 對話目錄不存在，只開啟 shell": "The directory of the Claude conversation is missing; opens only a shell",
+    "同一個 {} 對話已在前面的窗格開啟，只開啟 shell":
+        "An earlier pane opens the same {} conversation; opens only a shell",
+    "{} 對話目錄不存在，只開啟 shell": "The directory of the {} conversation is missing; opens only a shell",
     "目錄不存在，改用家目錄": "The directory is missing; uses the home directory",
     "tmux 窗格 {}.{}：{}": "tmux pane {}.{}: {}",
     "無法查詢 tmux，只會接回或建立 session，不執行程式":
@@ -321,7 +324,6 @@ ENGLISH = {
     "無法讀取現況：{}": "Cannot read what is running: {}",
     "存檔已被其他程式更新。套用編輯時會詢問要保留哪一份。":
         "Another program has changed the save. You will be asked which one to keep when you apply your edits.",
-    "Claude: {}　{}": "Claude: {}　{}",
     "執行中但不在存檔裡\n": "Running but not in the save\n",
     "無法確定是桌面上的哪一個視窗。請執行 ./install.sh --plugin-only 更新外掛，再重新開啟 Terminator。":
         "Cannot tell which window on the desktop this is. Run ./install.sh --plugin-only to update the "

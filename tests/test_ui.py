@@ -1042,6 +1042,34 @@ class Saving(Dashboard):
         self.until(lambda: len(self.disk()) == 3, "it is back")
 
 
+class OtherConversations(Dashboard):
+    saved = state(window(split(term(), term(agy=claude())), name="one"))
+    running = [window(term(agy=claude()), name="live"), window(term(codex=claude()), name="other")]
+
+    def setUp(self):
+        super().setUp()
+        live = {"name": "Plan", "cwd": "/tmp", "pid": 2, "tty": None}
+        self.ctx = Ctx(live=[dict(live, session_id=B, status="busy")],
+                       agy=[dict(live, session_id=A, status="busy"),
+                            dict(live, session_id=B, status="idle", name="Other")],
+                       codex=[dict(live, session_id=A, status="idle", name="Fix")])
+
+    def test_shown_like_claude(self):
+        def stats():
+            return {w.get_children()[1].get_text(): w.get_children()[0].get_text()
+                    for w in self.window.stats.get_children()}
+        self.becomes(("1", "2", "1", "2", "2"), lambda: tuple(stats().get(k) for k in ("Claude", "Agy", "Codex", "忙碌", "閒置")))
+        for pane, kind, texts in ((self.right.panes[0], "agy", ("✦", "Plan", "忙碌")),
+                                  (self.right.panes[1], "codex", ("◆", "Fix", "閒置"))):
+            self.becomes(True, lambda: pane.get_style_context().has_class(kind))
+            for text in texts:
+                self.widget(pane, label=text)
+        # The one that is in no save is pointed out
+        self.becomes(True, lambda: "Agy: Other" in self.window.extra.get_text())
+        self.assertNotIn("Agy: Plan", loop.call(self.window.extra.get_text))
+        self.assertEqual(loop.call(lambda: self.left.tab_pane(0, 0)), 1)
+
+
 class NothingSaved(Dashboard):
     saved = None
 

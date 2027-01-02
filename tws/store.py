@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from .i18n import noop, tr
-from .providers import BY_KEY, validate_programs
+from .providers import BY_KEY, CONVERSATIONS, validate_programs
 
 # Each kind of snapshot has its own allowance, so that autosaves never push out
 # what the user saved. Snapshots named by the user are kept for good.
@@ -138,12 +138,12 @@ def _unique_pairs(old, new, match):
 def sessions(window):
     """What recognises the work inside a window beyond doubt."""
     return {(k, BY_KEY[k].identity(d)) for *_, t in all_terminals({"windows": [window]})
-            for k, d in all_programs(t) if k in ("claude", "tmux")}
+            for k, d in all_programs(t) if k in CONVERSATIONS + ("tmux",)}
 
 
 def counterpart(state, window):
     """Number of the saved window that most likely is the given one, or None:
-    it shares a Claude or tmux session, or else has the same name."""
+    it shares a conversation or tmux session, or else has the same name."""
     wanted = sessions(window)
     shared = [len(wanted & sessions(w)) for w in state["windows"]]
     if any(shared):
@@ -197,7 +197,7 @@ def carry_over(old, new):
         linked = any(olds[i][1] is o[1] and news[j][1] is n[1] for i, j in pairs)
         return linked or bool(a and a == b)
 
-    for match in (same_id("claude"), same_id("tmux"), same_place, same_tab):
+    for match in (*map(same_id, CONVERSATIONS), same_id("tmux"), same_place, same_tab):
         for i, j in _unique_pairs([olds[i] for i in left], [news[j] for j in right], match):
             pairs.append((left[i], right[j]))
         left = [i for i in left if i not in {p[0] for p in pairs}]
@@ -210,7 +210,7 @@ def carry_over(old, new):
             provider = BY_KEY.get(key)
             if provider and key != "command":
                 continue  # detected fresh: what runs now is the truth
-            if key == "command" and "claude" in target:
+            if key == "command" and any(k in target for k in CONVERSATIONS):
                 continue
             target.setdefault(key, copy.deepcopy(data))
             if key == "command":
@@ -286,12 +286,12 @@ def outline(state):
                 if node["type"] == "Terminal":
                     lines.append(f"{indent}{describe(node)}  {node['cwd']}")
                     for key in node["programs"]:
-                        if key == "claude":
+                        if key in CONVERSATIONS:
                             lines.append(f"{indent}  session {node['programs'][key].get('session_id')}")
                     for w, n, pane in inner_panes(node):
                         lines.append(f"{indent}  [{w['index']}.{n}] {describe(pane)}  {pane['cwd']}")
                         for key, data in pane["programs"].items():
-                            if key == "claude":
+                            if key in CONVERSATIONS:
                                 lines.append(f"{indent}    session {data['session_id']}")
                 else:
                     side = tr("左右") if node["type"] == "HPaned" else tr("上下")
